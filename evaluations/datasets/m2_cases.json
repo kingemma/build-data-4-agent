@@ -1,0 +1,29 @@
+{
+  "milestone": "M2",
+  "cases": [
+    {
+      "id": "M2-01",
+      "name": "30 分钟视频产出 ≤30 张代表帧 + 对齐字幕",
+      "tool": "describe_video",
+      "identity": "token-all-scopes",
+      "params": { "video_ref": "camera-1" },
+      "assert": { "max_representatives": 30, "subtitles_non_empty": true, "token_estimable": true }
+    },
+    {
+      "id": "M2-02",
+      "name": "CUA 轨迹归约正确率通过评测集",
+      "tool": "replay_trajectory",
+      "identity": "token-all-scopes",
+      "params": { "trace_id": "trace-m2-001" },
+      "assert": { "actions": ["click", "scroll", "hotkey", "write"], "filtered_out": 2 }
+    },
+    {
+      "id": "M2-03",
+      "name": "replay_trajectory 可回放任意 step 范围",
+      "tool": "replay_trajectory",
+      "identity": "token-all-scopes",
+      "params": { "trace_id": "trace-m2-001", "step_range": { "start": 1, "end": 2 } },
+      "assert": { "step_indexes": [1, 2] }
+    }
+  ]
+}

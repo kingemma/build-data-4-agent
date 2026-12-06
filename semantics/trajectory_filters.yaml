@@ -1,0 +1,21 @@
+version: "1.0.0"
+description: >
+  CUA 轨迹过滤策略。口径变更新增版本，不覆盖历史。
+  严禁把未过滤的原始轨迹直接用于 SFT。
+
+policies:
+  - policy_id: traj-filter-v1
+    version: v1
+    valid_from: "2026-01-01T00:00:00Z"
+    success_only: true
+    human_verified_required: false
+    min_confidence: 0.7
+    drop_failed_steps: true
+
+  - policy_id: traj-filter-v2-strict
+    version: v2
+    valid_from: "2026-06-01T00:00:00Z"
+    success_only: true
+    human_verified_required: true
+    min_confidence: 0.9
+    drop_failed_steps: true

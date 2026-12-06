@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:unified_event:v1",
+  "title": "UnifiedEvent",
+  "description": "L1 → L2 唯一入口格式。event_time 与 ingest_time 分离为强制要求。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id", "source_id", "source_type", "event_time", "ingest_time",
+    "entity_ref", "payload_schema", "payload_ref", "semantic_tags",
+    "provenance", "acl"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "ULID (Crockford base32, 26 chars)"
+    },
+    "source_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "形如 airbyte:salesforce:orders"
+    },
+    "source_type": {
+      "type": "string",
+      "enum": ["business_system", "api", "timeseries", "video", "computer_use"]
+    },
+    "event_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "业务事实发生时间（UTC, ISO-8601）"
+    },
+    "ingest_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "系统获知时间（UTC, ISO-8601），不得早于 event_time"
+    },
+    "entity_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "payload_schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "形如 urn:schema:order:v1"
+    },
+    "payload_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "原始证据引用，形如 s3://bucket/raw/<ulid>.json"
+    },
+    "semantic_tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "connector_version", "upstream_cursor"],
+      "properties": {
+        "adapter": { "type": "string", "minLength": 1 },
+        "connector_version": { "type": "string", "minLength": 1 },
+        "upstream_cursor": { "type": "string", "minLength": 1 }
+      }
+    },
+    "acl": {
+      "$ref": "#/$defs/acl"
+    }
+  },
+  "$defs": {
+    "acl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant", "scopes"],
+      "properties": {
+        "tenant": { "type": "string", "minLength": 1 },
+        "scopes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      }
+    }
+  }
+}

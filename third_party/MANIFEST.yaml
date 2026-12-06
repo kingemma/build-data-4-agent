@@ -1,0 +1,128 @@
+version: "2.0.0"
+description: >
+  PRD §11 本地 clone 登记。所有集成组件固定 40 位 commit，禁止 tag / 分支名 / 浮动版本别名；
+  首次开发联网 clone 后，构建、启动、CI、评测均断网进行。
+
+projects:
+  - name: video-understanding-skill
+    repo: https://github.com/CommitStrip/video-understanding-skill.git
+    commit: af36fa45655cc7f33f8fdb4b73ec8133e5aac418
+    path: third_party/video-understanding-skill
+    license: MIT
+    build: "uv pip install -e ./third_party/video-understanding-skill --no-deps"
+    health: "python -c 'import vus'"
+    status: installed_editable
+    notes: 本地 editable 安装；opencv-python-headless 提供 cv2，numpy 来自本地依赖缓存
+
+  - name: OpenCUA
+    repo: https://github.com/xlang-ai/OpenCUA.git
+    commit: dfc91ba89f700d10f26ec50362d308571482ab8b
+    path: third_party/OpenCUA
+    license: MIT
+    build: "python -c \"import sys; sys.path.insert(0, 'third_party/OpenCUA/data/data-process'); import src.schema.trajectory\""
+    health: "python -c \"import sys; sys.path.insert(0, 'third_party/OpenCUA/data/data-process'); import src.schema.trajectory\""
+    status: checked_out
+    submodules:
+      - name: AgentNetTool
+        path: tool
+        commit: 05068e93ea8110694e96d62d6c6d485bb4e958f0
+        status: checked_out
+
+  - name: fastmcp
+    repo: https://github.com/modelcontextprotocol/python-sdk.git
+    commit: 77001c96f9507be0f4d009b83210a384a5e08bda
+    path: third_party/fastmcp
+    license: MIT
+    build: "uv pip install -e ./third_party/fastmcp"
+    health: "python -c 'import mcp'"
+    status: installed_editable
+    notes: MCP 2.x 本地 clone；平台已适配 MCPServer 命名
+
+  - name: graphiti
+    repo: https://github.com/getzep/graphiti.git
+    commit: 736cc2a1bf96a375242c94d2642b5ecb1b1fe1e2
+    path: third_party/graphiti
+    license: Apache-2.0
+    build: "uv pip install -e \"./third_party/graphiti[falkordb]\""
+    health: "python -c 'import graphiti_core'"
+    status: installed_editable
+    notes: 本地 clone 安装，falkordb extra 已解析
+
+  - name: VideoPipe
+    repo: https://github.com/sherlockchou86/VideoPipe.git
+    commit: 2a3b461e555725681ec2c0b3693e743e10408299
+    path: third_party/VideoPipe
+    license: Apache-2.0
+    build: "cmake -S third_party/VideoPipe -B third_party/VideoPipe/build && cmake --build third_party/VideoPipe/build --config Release"
+    health: "test -d third_party/VideoPipe/build"
+    status: cloned
+    notes: 已本地 clone；C++17 构建需 MSVC/Unix make 产物，尚未产出 Python 绑定
+
+  - name: mcp-toolbox
+    repo: https://github.com/googleapis/mcp-toolbox.git
+    commit: e396fc7d4787ac3aaa9b369764d91e4f9241ba9e
+    path: third_party/mcp-toolbox
+    license: Apache-2.0
+    build: "cd third_party/mcp-toolbox && go build -o ../artifacts/toolbox ."
+    health: "third_party/artifacts/toolbox --version"
+    status: cloned
+    notes: 已本地 clone；本机缺 Go 工具链，未构建
+
+  - name: airbyte
+    repo: https://github.com/airbytehq/airbyte.git
+    commit: dc9e18d6671317c09aeef4c2e7fc627d007d7885
+    path: third_party/airbyte
+    license: MIT
+    build: "cd third_party/airbyte && ./gradlew :airbyte-platform:assemble"
+    health: "test -d third_party/airbyte"
+    status: cloned
+    notes: 已本地 clone；本机缺 Java/Gradle，平台子集未构建
+
+  - name: kafka
+    repo: https://github.com/apache/kafka.git
+    commit: 2c66361b64c93b3186a84aadf0b023e646df2196
+    path: third_party/kafka
+    license: Apache-2.0
+    build: "cd third_party/kafka && ./gradlew jar"
+    health: "test -d third_party/kafka"
+    status: cloned
+    notes: 已本地 clone；本机缺 Java/Gradle，jar 未构建
+
+  - name: minio
+    repo: https://github.com/minio/minio.git
+    commit: 7aac2a2c5b7c882e68c1ce017d8256be2feea27f
+    path: third_party/minio
+    license: AGPL-3.0
+    build: "cd third_party/minio && go build -o ../artifacts/minio ."
+    health: "third_party/artifacts/minio --version"
+    status: cloned
+    notes: 已本地 clone；本机缺 Go 工具链，未构建
+
+  - name: qdrant
+    repo: https://github.com/qdrant/qdrant.git
+    commit: 0e7061a7ad2e0660ca7507ad154eb2e95e6f51c6
+    path: third_party/qdrant
+    license: Apache-2.0
+    build: "cd third_party/qdrant && cargo build --release"
+    health: "test -d third_party/qdrant"
+    status: cloned
+    notes: 已本地 clone；Rust 工具链存在但 release 二进制未构建
+
+  - name: opentelemetry-collector
+    repo: https://github.com/open-telemetry/opentelemetry-collector.git
+    commit: 13f9bda90eeb2ec5804b076a3bdaff42ef11ecef
+    path: third_party/opentelemetry-collector
+    license: Apache-2.0
+    build: "cd third_party/opentelemetry-collector && go build -o ../artifacts/otelcol ."
+    health: "third_party/artifacts/otelcol --version"
+    status: cloned
+    notes: 已本地 clone；本机缺 Go 工具链，未构建
+
+  - name: ScaleCUA
+    repo: https://github.com/OpenGVLab/ScaleCUA.git
+    commit: 5d92feea9f1e14b8303ce37da45b286fb1f4d3aa
+    path: third_party/ScaleCUA
+    license: Apache-2.0
+    build: "true"
+    health: "test -d third_party/ScaleCUA"
+    status: checked_out

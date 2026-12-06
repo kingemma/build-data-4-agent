@@ -1,0 +1,151 @@
+import { getAccessToken } from '../auth'
+
+const BASE_URL = '/api/v1'
+
+function authHeaders(): Record<string, string> {
+  const accessToken = getAccessToken()
+  if (!accessToken) throw new Error('未登录或访问令牌已过期')
+  return { Authorization: `Bearer ${accessToken}` }
+}
+
+export interface MetricSummary {
+  name: string
+  value: number | null
+  milestone: string | null
+  detail: string
+}
+
+export interface EvaluationSummary {
+  metrics: MetricSummary[]
+  observation_count: number
+}
+
+export async function getEvaluations(): Promise<EvaluationSummary> {
+  const response = await fetch(`${BASE_URL}/evaluations`, { headers: authHeaders() })
+  if (!response.ok) {
+    throw new Error(`评测接口返回 ${response.status}`)
+  }
+  return response.json() as Promise<EvaluationSummary>
+}
+
+export interface SourceRow {
+  id: string
+  type: string
+  health: string
+}
+
+export interface TraceRow {
+  trace_id: string
+  occurred_at: string
+  subject: string
+  tenant: string
+  tool: string
+  params: Record<string, unknown>
+  fact_ids: string[]
+  followup_behavior: string
+  outcome_score: number | null
+  injection_reasons: string[]
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = { ...authHeaders(), 'Content-Type': 'application/json' }
+  const response = await fetch(`${BASE_URL}${path}`, { ...init, headers })
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}))
+    throw new Error((detail as { detail?: string }).detail ?? `接口返回 ${response.status}`)
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  return request<T>(path)
+}
+
+export function createSource(payload: SourceRow): Promise<SourceRow> {
+  return request('/sources', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function updateSource(id: string, payload: Partial<SourceRow>): Promise<SourceRow> {
+  return request(`/sources/${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: JSON.stringify(payload),
+  })
+}
+
+export function deleteSource(id: string): Promise<void> {
+  return request(`/sources/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function reconnectSource(id: string): Promise<SourceRow> {
+  return request(`/sources/${encodeURIComponent(id)}/reconnect`, {
+    method: 'POST', body: '{}',
+  })
+}
+
+export interface MetricDefinition {
+  metric_urn: string
+  kind: 'core' | 'system'
+  display_name: string
+  aliases: string[]
+  entity_type: string
+  aggregation: 'count' | 'sum' | 'rate'
+  field: string
+  unit: string
+  confidence: number
+  claim_template: string
+}
+
+export type MetricEditablePatch = Partial<Pick<
+  MetricDefinition, 'display_name' | 'aliases' | 'unit' | 'confidence' | 'claim_template'
+>>
+
+export interface MetricLineageMapping {
+  metric_urn: string
+  source_schema: string
+  source_field: string
+  entity_type: string
+  transform: string
+  confidence: number
+  valid_from: string
+}
+
+export interface MetricLineage {
+  metric_urn: string
+  mappings: MetricLineageMapping[]
+}
+
+export interface MetricUpdateResult {
+  accepted: boolean
+  metric: MetricDefinition
+}
+
+export function getMetrics(): Promise<MetricDefinition[]> {
+  return getJson<MetricDefinition[]>('/metrics')
+}
+
+export function updateMetric(
+  metricUrn: string,
+  patch: MetricEditablePatch,
+): Promise<MetricUpdateResult> {
+  return request('/metrics', {
+    method: 'PUT',
+    body: JSON.stringify({ metric_urn: metricUrn, ...patch }),
+  })
+}
+
+export function getMetricLineage(metricUrn: string): Promise<MetricLineage> {
+  return getJson<MetricLineage>(`/metrics/${encodeURIComponent(metricUrn)}/lineage`)
+}
+
+export function getPolicies(): Promise<Record<string, string[]>> {
+  return getJson<Record<string, string[]>>('/policies')
+}
+
+export function updatePolicies(
+  policies: Record<string, string[]>,
+): Promise<Record<string, string[]>> {
+  return request('/policies', {
+    method: 'PATCH',
+    body: JSON.stringify({ policies }),
+  })
+}

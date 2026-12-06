@@ -1,0 +1,37 @@
+{
+  "milestone": "M0",
+  "cases": [
+    {
+      "id": "M0-01",
+      "name": "CRM 订单可通过 search_context 查到",
+      "tool": "search_context",
+      "identity": "token-sales-read",
+      "params": { "query": "订单" },
+      "assert": { "facts_non_empty": true, "all_facts_have_provenance": true }
+    },
+    {
+      "id": "M0-02",
+      "name": "未授权 scope 被拒绝",
+      "tool": "search_context",
+      "identity": "token-no-scope",
+      "params": { "query": "订单" },
+      "assert": { "raises": "PermissionDeniedError" }
+    },
+    {
+      "id": "M0-03",
+      "name": "租户隔离：beta 看不到 acme 订单",
+      "tool": "search_context",
+      "identity": "token-beta",
+      "params": { "query": "订单" },
+      "assert": { "all_provenance_eq": ["01JQ0000000000000000000004"] }
+    },
+    {
+      "id": "M0-04",
+      "name": "工具白名单不含通用执行能力",
+      "tool": "list_capabilities",
+      "identity": "token-sales-read",
+      "params": {},
+      "assert": { "forbidden_absent": ["execute_sql", "run_shell", "http_request", "register_tool"] }
+    }
+  ]
+}

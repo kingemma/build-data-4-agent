@@ -1,0 +1,71 @@
+version: "1.0.0"
+description: >
+  指标层定义。口径变更必须升 metric_urn 版本号，禁止原地覆盖。
+  kind=core 为 M1 的 5 个核心指标；kind=system 为兜底的可观测事件指标。
+
+metrics:
+  - metric_urn: urn:metric:order_count:v1
+    kind: core
+    display_name: 订单量
+    aliases: [订单量, 订单数, 下单数, order count, order_count]
+    entity_type: order
+    aggregation: count
+    field: order_id
+    unit: 单
+    confidence: 0.99
+    claim_template: "{entity_name}{entity_id} 在 {period} 的{display_name}为 {value}{unit}"
+
+  - metric_urn: urn:metric:order_amount:v1
+    kind: core
+    display_name: 订单金额
+    aliases: [订单金额, 金额, 营收, revenue, order amount, order_amount]
+    entity_type: order
+    aggregation: sum
+    field: amount
+    unit: 元
+    confidence: 0.97
+    claim_template: "{entity_name}{entity_id} 在 {period} 的{display_name}为 {value:.0f}{unit}"
+
+  - metric_urn: urn:metric:order_anomaly_rate:v1
+    kind: core
+    display_name: 订单异常率
+    aliases: [订单异常率, 异常率, anomaly rate, anomaly_rate]
+    entity_type: order
+    aggregation: rate
+    field: is_anomaly
+    unit: 比例
+    confidence: 0.95
+    claim_template: "{entity_name}{entity_id} 在 {period} 的{display_name}为 {value:.1%}"
+
+  - metric_urn: urn:metric:device_online_rate:v1
+    kind: core
+    display_name: 设备在线率
+    aliases: [设备在线率, 在线率, online rate, online_rate]
+    entity_type: device
+    aggregation: rate
+    field: is_online
+    unit: 比例
+    confidence: 0.96
+    claim_template: "{entity_name}{entity_id} 在 {period} 的{display_name}为 {value:.1%}"
+
+  - metric_urn: urn:metric:device_alert_count:v1
+    kind: core
+    display_name: 设备告警数
+    aliases: [设备告警数, 告警数, alert count, alert_count]
+    entity_type: device
+    aggregation: count
+    field: alert_id
+    unit: 条
+    confidence: 0.98
+    claim_template: "{entity_name}{entity_id} 在 {period} 的{display_name}为 {value}{unit}"
+
+  - metric_urn: urn:metric:event_observed:v1
+    kind: system
+    display_name: 业务事件
+    aliases: []
+    entity_type: order
+    aggregation: count
+    field: event_id
+    unit: 条
+    confidence: 1.0
+    claim_template: "{entity_name}{entity_id} 在 {period} 记录了业务事件"

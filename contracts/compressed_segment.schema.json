@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:compressed_segment:v1",
+  "title": "CompressedSegment",
+  "description": "§7.4 统一压缩输出。M0 冻结契约，M1/M2 实现压缩器。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "segment_id", "modality", "content", "token_estimate",
+    "sampling_strategy", "source_event_ids"
+  ],
+  "properties": {
+    "segment_id": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "modality": {
+      "type": "string",
+      "enum": ["timeseries", "video", "computer_use"]
+    },
+    "content": { "type": "object" },
+    "token_estimate": { "type": "integer", "minimum": 0 },
+    "sampling_strategy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "parameters"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "parameters": { "type": "object" }
+      }
+    },
+    "source_event_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

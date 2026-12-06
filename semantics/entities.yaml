@@ -1,0 +1,13 @@
+version: "1.0.0"
+description: 实体层定义。Agent 只能看到这里的显示名，看不到物理表名字段名。
+
+entities:
+  - entity_type: order
+    display_name: 订单
+    id_field: order_id
+    description: 销售订单实体
+
+  - entity_type: device
+    display_name: 设备
+    id_field: device_id
+    description: 监测设备实体

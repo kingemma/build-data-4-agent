@@ -1,0 +1,27 @@
+services:
+  admin-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      PYTHONUNBUFFERED: "1"
+
+  web:
+    build:
+      context: ../web
+      dockerfile: ../infra/Dockerfile.web
+    ports:
+      - "5173:80"
+    depends_on:
+      - admin-api
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.115.0
+    build:
+      context: .
+      dockerfile: Dockerfile.otel
+    command: ["--config=/etc/otel-config.yaml"]
+    volumes:
+      - ./otel-config.yaml:/etc/otel-config.yaml:ro

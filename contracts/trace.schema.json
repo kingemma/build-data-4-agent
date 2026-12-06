@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:agent_trace:v1",
+  "title": "AgentTrace",
+  "description": "§9.2 轨迹回流契约：身份 / 工具 / 参数 / fact_id / 后续行为 / 评价。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id", "occurred_at", "subject", "tenant", "tool",
+    "params", "fact_ids", "followup_behavior", "outcome_score"
+  ],
+  "properties": {
+    "trace_id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "subject": { "type": "string", "minLength": 1 },
+    "tenant": { "type": "string", "minLength": 1 },
+    "tool": { "type": "string", "minLength": 1 },
+    "params": { "type": "object" },
+    "fact_ids": { "type": "array", "items": { "type": "string" } },
+    "followup_behavior": { "type": "string" },
+    "outcome_score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "injection_reasons": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

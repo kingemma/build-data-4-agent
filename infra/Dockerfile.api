@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY pyproject.toml uv.lock README.md ./
+COPY core/ core/
+COPY adapters/ adapters/
+COPY contracts/ contracts/
+COPY semantics/ semantics/
+COPY evaluations/ evaluations/
+COPY third_party/MANIFEST.yaml third_party/MANIFEST.yaml
+
+RUN pip install --no-cache-dir uv && uv sync --frozen --no-dev
+
+EXPOSE 8000
+CMD ["uv", "run", "uvicorn", "core.admin_api.app:app", "--host", "0.0.0.0", "--port", "8000"]

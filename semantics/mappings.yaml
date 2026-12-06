@@ -1,0 +1,45 @@
+version: "1.0.0"
+description: >
+  映射层：源字段 → 指标 / 实体。每条映射带置信度与生效时间；
+  口径变更新增一行并调整 valid_from，不覆盖历史行。
+
+mappings:
+  - metric_urn: urn:metric:order_count:v1
+    source_schema: urn:schema:order:v1
+    source_field: order_id
+    entity_type: order
+    transform: count
+    confidence: 0.99
+    valid_from: "2026-01-01T00:00:00Z"
+
+  - metric_urn: urn:metric:order_amount:v1
+    source_schema: urn:schema:order:v1
+    source_field: amount
+    entity_type: order
+    transform: sum
+    confidence: 0.97
+    valid_from: "2026-01-01T00:00:00Z"
+
+  - metric_urn: urn:metric:order_anomaly_rate:v1
+    source_schema: urn:schema:order:v1
+    source_field: is_anomaly
+    entity_type: order
+    transform: rate
+    confidence: 0.95
+    valid_from: "2026-01-01T00:00:00Z"
+
+  - metric_urn: urn:metric:device_online_rate:v1
+    source_schema: urn:schema:device:v1
+    source_field: is_online
+    entity_type: device
+    transform: rate
+    confidence: 0.96
+    valid_from: "2026-01-01T00:00:00Z"
+
+  - metric_urn: urn:metric:device_alert_count:v1
+    source_schema: urn:schema:device:v1
+    source_field: alert_id
+    entity_type: device
+    transform: count
+    confidence: 0.98
+    valid_from: "2026-01-01T00:00:00Z"

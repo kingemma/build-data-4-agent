@@ -1,0 +1,89 @@
+version: "1.1.0"
+description: >
+  MCP Context Gateway 唯一允许暴露的工具白名单。
+  任何新增工具必须经人工审批并升版本；execute_sql / shell / 任意 HTTP 永远禁止。
+auth:
+  mode: transport_injected
+  header: Authorization
+  scheme: Bearer
+  note: 身份令牌只能由可信传输层注入，禁止出现在 Agent 可见的工具参数中。
+
+forbidden_tools:
+  - execute_sql
+  - run_shell
+  - http_request
+  - register_tool
+
+tools:
+  - name: list_capabilities
+    description: 列出当前身份可用的数据源与指标
+    required_scopes: []
+    required_params: []
+    params: {}
+
+  - name: search_context
+    description: 语义检索，返回 ContextPackage
+    required_scopes: [sales:read]
+    required_params: [query]
+    params:
+      query:
+        type: string
+      as_of:
+        type: string
+        format: date-time
+      token_budget:
+        type: integer
+        minimum: 1
+        default: 4000
+
+  - name: get_fact
+    description: 按 ID 取单条事实及完整血缘
+    required_scopes: [sales:read]
+    required_params: [fact_id]
+    params:
+      fact_id:
+        type: string
+
+  - name: query_timeseries
+    description: 按实体 + 指标 + 窗口取序列（M0 为原始精度，M1 接入压缩器）
+    required_scopes: [timeseries:read]
+    required_params: [entity_ref, metric_urn, window, granularity]
+    params:
+      entity_ref:
+        type: object
+      metric_urn:
+        type: string
+      window:
+        type: object
+      granularity:
+        type: string
+
+  - name: describe_video
+    description: 按时间范围取视频语义包（M2 实现）
+    required_scopes: [video:read]
+    required_params: [video_ref]
+    params:
+      video_ref:
+        type: string
+      time_range:
+        type: object
+      granularity:
+        type: string
+
+  - name: replay_trajectory
+    description: 回放 computer use 轨迹片段（M2 实现）
+    required_scopes: [cua:read]
+    required_params: [trace_id]
+    params:
+      trace_id:
+        type: string
+      step_range:
+        type: object
+
+  - name: explain_provenance
+    description: 解释某结论的上游链路
+    required_scopes: [sales:read]
+    required_params: [fact_id]
+    params:
+      fact_id:
+        type: string

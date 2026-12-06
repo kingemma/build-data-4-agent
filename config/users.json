@@ -1,0 +1,16 @@
+{
+  "users": [
+    {
+      "username": "admin",
+      "tenant": "acme",
+      "scopes": ["admin:read", "admin:write"],
+      "password_hash": "pbkdf2_sha256$200000$HA5oSUGn9hSE4asGbVSgUw==$MyqQ2sHpp3FC4p1Ms3T1wLTYuuOsJR/EIQRyD62TDSI="
+    },
+    {
+      "username": "analyst",
+      "tenant": "acme",
+      "scopes": ["sales:read", "timeseries:read"],
+      "password_hash": "pbkdf2_sha256$200000$bUVXqYZZk6VeUE395iS9Rw==$NyLl2kLnBkupZg7RZyO+drkhS373D0EwFnpJVuBEkq8="
+    }
+  ]
+}

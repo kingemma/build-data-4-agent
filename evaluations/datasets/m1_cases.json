@@ -1,0 +1,28 @@
+{
+  "milestone": "M1",
+  "cases": [
+    {
+      "id": "M1-01",
+      "name": "5 个核心指标声明式定义",
+      "assert": { "core_metric_count": 5, "entity_type_count": 2 }
+    },
+    {
+      "id": "M1-02",
+      "name": "10080 点压缩到 400 tokens 以内且异常段不漏",
+      "assert": { "token_estimate_max": 400, "anomaly_segments_min": 2 }
+    },
+    {
+      "id": "M1-03",
+      "name": "explain_provenance 展开到源字段",
+      "query": "订单金额",
+      "assert": { "field_mapping_required": "amount" }
+    },
+    {
+      "id": "M1-04",
+      "name": "时间过滤默认走 event_time",
+      "query": "订单",
+      "as_of": "2026-12-01T12:00:00Z",
+      "assert": { "event_ids": ["01JQ0000000000000000000001", "01JQ0000000000000000000002"] }
+    }
+  ]
+}

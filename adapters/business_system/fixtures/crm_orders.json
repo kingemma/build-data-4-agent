@@ -1,0 +1,101 @@
+{
+  "source_id": "airbyte:salesforce:orders",
+  "adapter": "airbyte",
+  "connector_version": "2.1.3",
+  "records": [
+    {
+      "event_id": "01JQ0000000000000000000001",
+      "event_time": "2026-12-01T10:00:00Z",
+      "ingest_time": "2026-12-01T10:00:05Z",
+      "entity": { "type": "order", "id": "order-1001" },
+      "payload_schema": "urn:schema:order:v1",
+      "semantic_tags": ["revenue", "订单", "华东区", "sales"],
+      "payload": {
+        "order_id": "order-1001",
+        "amount": 12000.0,
+        "is_anomaly": false,
+        "region": "华东区"
+      },
+      "tenant": "acme",
+      "scopes": ["sales:read"]
+    },
+    {
+      "event_id": "01JQ0000000000000000000002",
+      "event_time": "2026-12-01T11:30:00Z",
+      "ingest_time": "2026-12-01T11:30:04Z",
+      "entity": { "type": "order", "id": "order-1002" },
+      "payload_schema": "urn:schema:order:v1",
+      "semantic_tags": ["revenue", "订单", "华东区", "sales"],
+      "payload": {
+        "order_id": "order-1002",
+        "amount": 9800.0,
+        "is_anomaly": false,
+        "region": "华东区"
+      },
+      "tenant": "acme",
+      "scopes": ["sales:read"]
+    },
+    {
+      "event_id": "01JQ0000000000000000000003",
+      "event_time": "2026-12-02T09:00:00Z",
+      "ingest_time": "2026-12-02T09:00:03Z",
+      "entity": { "type": "order", "id": "order-1003" },
+      "payload_schema": "urn:schema:order:v1",
+      "semantic_tags": ["revenue", "订单", "北美区", "sales"],
+      "payload": {
+        "order_id": "order-1003",
+        "amount": 15500.0,
+        "is_anomaly": false,
+        "region": "北美区"
+      },
+      "tenant": "acme",
+      "scopes": ["sales:read"]
+    },
+    {
+      "event_id": "01JQ0000000000000000000004",
+      "event_time": "2026-12-02T10:15:00Z",
+      "ingest_time": "2026-12-02T10:15:02Z",
+      "entity": { "type": "order", "id": "order-1004" },
+      "payload_schema": "urn:schema:order:v1",
+      "semantic_tags": ["revenue", "订单", "华东区", "sales"],
+      "payload": {
+        "order_id": "order-1004",
+        "amount": 300.0,
+        "is_anomaly": true,
+        "region": "华东区"
+      },
+      "tenant": "beta",
+      "scopes": ["sales:read"]
+    },
+    {
+      "event_id": "01JQ0000000000000000000005",
+      "event_time": "2026-12-01T12:00:00Z",
+      "ingest_time": "2026-12-01T12:00:06Z",
+      "entity": { "type": "device", "id": "device-2001" },
+      "payload_schema": "urn:schema:device:v1",
+      "semantic_tags": ["device", "在线", "monitoring"],
+      "payload": {
+        "device_id": "device-2001",
+        "is_online": true,
+        "alert_id": "alert-1"
+      },
+      "tenant": "acme",
+      "scopes": ["timeseries:read"]
+    },
+    {
+      "event_id": "01JQ0000000000000000000006",
+      "event_time": "2026-12-02T12:00:00Z",
+      "ingest_time": "2026-12-03T09:00:00Z",
+      "entity": { "type": "device", "id": "device-2001" },
+      "payload_schema": "urn:schema:device:v1",
+      "semantic_tags": ["device", "在线", "monitoring"],
+      "payload": {
+        "device_id": "device-2001",
+        "is_online": false,
+        "alert_id": "alert-2"
+      },
+      "tenant": "acme",
+      "scopes": ["timeseries:read"]
+    }
+  ]
+}
