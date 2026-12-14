@@ -49,9 +49,10 @@ done
 
 echo "== 5. 前端离线构建 =="
 if command -v node >/dev/null 2>&1; then
-  (cd web && pnpm --offline build)
+  pnpm --dir web install --offline --frozen-lockfile
+  pnpm --dir web build
 else
-  cmd.exe /c "cd web && pnpm --offline build"
+  cmd.exe /c "cd web && pnpm install --offline --frozen-lockfile && pnpm build"
 fi
 
 echo "ALL OFFLINE CHECKS PASSED"

@@ -36,3 +36,4 @@ class FieldMapping(BaseModel):
     transform: Literal["count", "sum", "rate"]
     confidence: float = Field(ge=0, le=1)
     valid_from: datetime
+    asset_ref: str | None = None

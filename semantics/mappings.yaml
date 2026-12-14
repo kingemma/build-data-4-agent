@@ -11,6 +11,7 @@ mappings:
     transform: count
     confidence: 0.99
     valid_from: "2026-01-01T00:00:00Z"
+    asset_ref: analytics.sales.orders
 
   - metric_urn: urn:metric:order_amount:v1
     source_schema: urn:schema:order:v1
@@ -19,6 +20,7 @@ mappings:
     transform: sum
     confidence: 0.97
     valid_from: "2026-01-01T00:00:00Z"
+    asset_ref: analytics.sales.orders
 
   - metric_urn: urn:metric:order_anomaly_rate:v1
     source_schema: urn:schema:order:v1
@@ -27,6 +29,7 @@ mappings:
     transform: rate
     confidence: 0.95
     valid_from: "2026-01-01T00:00:00Z"
+    asset_ref: analytics.sales.orders
 
   - metric_urn: urn:metric:device_online_rate:v1
     source_schema: urn:schema:device:v1
@@ -35,6 +38,7 @@ mappings:
     transform: rate
     confidence: 0.96
     valid_from: "2026-01-01T00:00:00Z"
+    asset_ref: analytics.iot.device_status
 
   - metric_urn: urn:metric:device_alert_count:v1
     source_schema: urn:schema:device:v1
@@ -43,3 +47,4 @@ mappings:
     transform: count
     confidence: 0.98
     valid_from: "2026-01-01T00:00:00Z"
+    asset_ref: analytics.iot.device_alerts

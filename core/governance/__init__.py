@@ -5,13 +5,16 @@ from core.governance.evaluation_metrics import METRIC_NAMES, MetricsRegistry
 from core.governance.injection_guard import GuardResult, InjectionGuard
 from core.governance.trace_feedback import (
     AgentTrace,
+    AgentTraceV2,
     InMemoryTraceStore,
+    PolicyDecision,
     TraceFeedbackLoop,
     TraceStore,
+    TraceV2Store,
 )
 
 __all__ = [
-    "AgentTrace", "AuditTrail", "GuardResult", "InjectionGuard", "METRIC_NAMES",
-    "MetricsRegistry", "TraceFeedbackLoop", "TraceStore", "InMemoryTraceStore",
-    "configure_otel",
+    "AgentTrace", "AgentTraceV2", "AuditTrail", "GuardResult", "InjectionGuard",
+    "METRIC_NAMES", "MetricsRegistry", "PolicyDecision", "TraceFeedbackLoop",
+    "TraceStore", "TraceV2Store", "InMemoryTraceStore", "configure_otel",
 ]

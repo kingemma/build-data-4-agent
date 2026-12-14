@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from core.errors import ComponentUnavailableError
-from core.governance.trace_feedback import AgentTrace
+from core.governance.trace_feedback import AgentTrace, AgentTraceV2
 from core.infra.config import module_available
 from core.models import UnifiedEvent
 from core.normalization.event_store import InMemoryEventStore
@@ -175,6 +175,16 @@ class TraceRecord(TraceBase):
     payload: Any = Column(Text, nullable=False)
 
 
+class TraceRecordV2(TraceBase):
+    __tablename__ = "agent_traces_v2"
+
+    trace_id: Any = Column(String(26), primary_key=True)
+    occurred_at: Any = Column(DateTime(timezone=True), nullable=False)
+    tenant: Any = Column(String(256), nullable=False)
+    tool: Any = Column(String(128), nullable=False)
+    payload: Any = Column(Text, nullable=False)
+
+
 class PersistentTraceStore:
     """SQLAlchemy 持久化轨迹；数据库 URL 由生产配置指定。"""
 
@@ -218,3 +228,35 @@ class PersistentTraceStore:
         async with self._sessions() as session:
             rows = (await session.scalars(statement)).all()
         return [AgentTrace.model_validate_json(row.payload) for row in rows]
+
+    async def add_v2(self, trace: AgentTraceV2) -> None:
+        payload = trace.model_dump_json()
+        async with self._sessions() as session:
+            existing = await session.get(TraceRecordV2, trace.trace_id)
+            if existing is None:
+                await session.execute(
+                    insert(TraceRecordV2).values(
+                        trace_id=trace.trace_id,
+                        occurred_at=trace.occurred_at,
+                        tenant=trace.tenant,
+                        tool=trace.tool,
+                        payload=payload,
+                    )
+                )
+            else:
+                existing.occurred_at = trace.occurred_at
+                existing.tenant = trace.tenant
+                existing.tool = trace.tool
+                existing.payload = payload
+            await session.commit()
+
+    async def list_v2(
+        self, *, tenant: str, tool: str | None = None
+    ) -> list[AgentTraceV2]:
+        statement = select(TraceRecordV2).where(TraceRecordV2.tenant == tenant)
+        if tool is not None:
+            statement = statement.where(TraceRecordV2.tool == tool)
+        statement = statement.order_by(TraceRecordV2.occurred_at)
+        async with self._sessions() as session:
+            rows = (await session.scalars(statement)).all()
+        return [AgentTraceV2.model_validate_json(row.payload) for row in rows]

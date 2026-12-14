@@ -11,6 +11,7 @@ from starlette.responses import Response
 from core.auth_context import auth_context, current_auth_token
 from core.context_gateway.server import ContextGateway
 from core.errors import AuthenticationError
+from core.infra import env_keys
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[dict[str, Any]]]
@@ -57,7 +58,7 @@ def create_sse_app(
 
 def run_stdio(gateway: ContextGateway, token: str | None = None) -> None:
     """stdio 进程令牌来自可信启动环境，Agent 无法自行传入。"""
-    resolved = token or os.getenv("PLATFORM_MCP_AUTH_TOKEN")
+    resolved = token or os.getenv(env_keys.MCP_AUTH_TOKEN)
     if not resolved:
         raise AuthenticationError("stdio 传输必须设置 PLATFORM_MCP_AUTH_TOKEN")
     with auth_context(resolved):

@@ -26,6 +26,23 @@ def build_runtime_components(config: RuntimeConfig | None = None) -> RuntimeComp
     """开发环境返回内存实现；生产环境使用 PRD 指定组件并前置校验。"""
     config = config or RuntimeConfig.from_env()
     if not config.is_production:
+        if config.data_dir:
+            from pathlib import Path
+
+            from core.infra.adapters import PersistentTraceStore
+            from core.normalization.event_store import FileEventStore
+            from core.semantic_layer.payload_store import FilePayloadStore
+
+            directory = Path(config.data_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            database_url = f"sqlite+aiosqlite:///{directory / 'audit.db'}"
+            return RuntimeComponents(
+                event_store=FileEventStore(directory / "events.db"),
+                payload_store=FilePayloadStore(directory),
+                trace_store=PersistentTraceStore(database_url),
+                audit=AuditTrail(database_url),
+                config=config,
+            )
         return RuntimeComponents(
             event_store=InMemoryEventStore(),
             payload_store=InMemoryPayloadStore(),

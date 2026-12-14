@@ -25,6 +25,35 @@ Admin API：
 uv run uvicorn core.admin_api.app:app --port 8000
 ```
 
+## 配置
+
+所有配置项（后端、前端构建期、compose 编排）统一在 `infra/.env.example` 声明；代码通过 `core/infra/env_keys.py` 的常量引用，禁止散落字符串字面量。部署时复制为 `infra/.env`（已被 Git 忽略），`docker compose --project-directory infra` 会自动加载；前端 VITE_ 变量经 compose build args 在构建期注入。`tests/test_env_contract.py` 会校验三者不漂移。
+
+## 数据治理（阶段 1）
+
+统一资产目录与数据策略都跟随 `PLATFORM_DATA_DIR`；未配置开发态目录时资产目录落在系统临时目录，进程重启不保证保留。资产目录通过 `POST/GET /api/v1/assets` 注册/查询，支持 `table`、`volume`、`model`、`external` 四类资产与 `catalog.schema.asset` 三级命名空间。`semantics/mappings.yaml` 的 `asset_ref` 把指标字段映射到资产，`explain_provenance` 会展开 `field_mapping → asset → column`。
+
+行/列策略文件默认位于 `config/data_policies.yaml`，可通过 `GET/PATCH /api/v1/data-policies` 读取与整体替换：
+
+```yaml
+version: "1.0.0"
+policies:
+  sales:read:
+    rows:
+      - field: region
+        allowed_values: [华东区]
+    columns:
+      analytics.sales.orders:
+        deny: [amount]
+        mask: [customer_email]
+```
+
+`rows` 为白名单过滤，payload 缺失字段或无法读取时拒绝；`columns.deny` 直接拒绝事实/查询，`columns.mask` 在读取 payload 时替换为 `***`。策略每次调用都重新读取，Admin PATCH 后即时生效。
+
+OBO 由可信身份层在 token 中注入 `obo_sub`、`obo_tenant`、`obo_scope`，Agent 可见工具参数不暴露这些字段。权限网关要求被代理人与调用方 tenant 一致，并把调用方 scope 与被代理人 scope 求交集后作为有效权限。
+
+Agentic Tracing v2 使用独立契约 `contracts/agent_trace_v2.schema.json`（`urn:schema:agent_trace:v2`），不修改冻结的 v1 契约。每次 MCP 工具调用都会记录 OTel `session_id/span_id/parent_span_id`、step 序号、有效 scopes、OBO 主体、策略决策、资产与列血缘；管理面通过 `GET /api/v1/traces/v2` 读取。v2 轨迹使用独立的 `agent_traces_v2` 表，生产环境跟随审计库持久化，v1 轨迹接口保持不变。
+
 ## 第三方组件
 
 ```bash

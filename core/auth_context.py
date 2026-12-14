@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from typing import Iterator
 
 from core.errors import AuthenticationError
+from core.infra import env_keys
 
 _AUTH_TOKEN: ContextVar[str | None] = ContextVar("auth_token", default=None)
 
@@ -31,7 +32,7 @@ def auth_context(token: str) -> Iterator[None]:
 
 def resolve_auth_token(explicit: str | None = None) -> str:
     """解析服务层令牌：生产环境只接受上下文注入，开发环境兼容显式参数。"""
-    if explicit is not None and os.getenv("PLATFORM_ENV", "development") == "production":
+    if explicit is not None and os.getenv(env_keys.ENV, "development") == "production":
         raise AuthenticationError("生产环境禁止通过参数传递身份令牌")
     token = explicit or current_auth_token()
     if not token:

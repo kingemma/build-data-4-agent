@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Callable
 
 from core.identity import Identity
 from core.models import ContextPackage, Evidence, Fact, UnifiedEvent
+from core.semantic_layer.models import FieldMapping
 from core.semantic_layer.resolver import SemanticResolver
 
 
@@ -18,8 +20,17 @@ async def build_context_package(
     token_budget: int,
     resolver: SemanticResolver,
     degraded_sources: list[str] | None = None,
+    view_filter: Callable[[str], bool] | None = None,
+    fact_filter: Callable[[str, list[FieldMapping]], bool] | None = None,
 ) -> ContextPackage:
     resolved = await resolver.resolve(events, query_intent, as_of)
+    if view_filter is not None:
+        resolved = [item for item in resolved if view_filter(item.metric.metric_urn)]
+    if fact_filter is not None:
+        resolved = [
+            item for item in resolved
+            if fact_filter(item.metric.metric_urn, item.mappings)
+        ]
     facts: list[Fact] = []
     evidence: list[Evidence] = []
     token_used = 0

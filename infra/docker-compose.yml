@@ -4,24 +4,39 @@ services:
       context: ..
       dockerfile: infra/Dockerfile.api
     ports:
-      - "8000:8000"
+      - "${ADMIN_API_PORT:-8000}:8000"
     environment:
       PYTHONUNBUFFERED: "1"
+      PLATFORM_DATA_DIR: /data/platform
+      PLATFORM_METRICS_DB: /data/platform/metrics.sqlite3
+    volumes:
+      - platform-data:/data/platform
 
   web:
     build:
       context: ../web
       dockerfile: ../infra/Dockerfile.web
+      args:
+        VITE_OIDC_AUTHORITY: ${VITE_OIDC_AUTHORITY:-}
+        VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:-}
+        VITE_OIDC_AUDIENCE: ${VITE_OIDC_AUDIENCE:-}
+        VITE_OIDC_SCOPE: ${VITE_OIDC_SCOPE:-openid profile email}
+        VITE_OIDC_REDIRECT_URI: ${VITE_OIDC_REDIRECT_URI:-}
+        VITE_OIDC_AUTHORIZE_URL: ${VITE_OIDC_AUTHORIZE_URL:-}
+        VITE_OIDC_TOKEN_URL: ${VITE_OIDC_TOKEN_URL:-}
     ports:
-      - "5173:80"
+      - "${WEB_PORT:-5173}:80"
     depends_on:
       - admin-api
 
   otel-collector:
-    image: otel/opentelemetry-collector:0.115.0
+    image: otel/opentelemetry-collector:${OTEL_COLLECTOR_IMAGE_TAG:-0.115.0}
     build:
       context: .
       dockerfile: Dockerfile.otel
     command: ["--config=/etc/otel-config.yaml"]
     volumes:
       - ./otel-config.yaml:/etc/otel-config.yaml:ro
+
+volumes:
+  platform-data:

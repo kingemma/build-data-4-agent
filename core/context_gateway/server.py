@@ -89,6 +89,7 @@ def create_gateway(
     from core.compression.computer_use import TrajectoryCompressor
     from core.compression.video import VideoCompressor
     from core.governance import InjectionGuard, MetricsRegistry, TraceFeedbackLoop
+    from core.governance.metrics_store import metrics_store_from_env
     from core.semantic_layer import SemanticRepository, SemanticResolver
     from core.temporal_memory import InMemoryTemporalMemory
 
@@ -113,7 +114,7 @@ def create_gateway(
         trajectory_compressor=TrajectoryCompressor(components.payload_store),
         injection_guard=InjectionGuard(),
         trace_feedback=TraceFeedbackLoop(components.trace_store, temporal_memory),
-        metrics_registry=MetricsRegistry(),
+        metrics_registry=MetricsRegistry(metrics_store_from_env()),
         health=health,
     )
     return ContextGateway(service)

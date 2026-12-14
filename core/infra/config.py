@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from core.errors import ComponentUnavailableError
+from core.infra import env_keys
 
 
 def module_available(name: str) -> bool:
@@ -21,6 +22,7 @@ def module_available(name: str) -> bool:
 class RuntimeConfig:
     environment: str = "development"
     audit_database_url: str = "sqlite+aiosqlite:///:memory:"
+    data_dir: str | None = None
     kafka_bootstrap: str | None = None
     kafka_topic: str = "domain.events"
     minio_endpoint: str | None = None
@@ -36,21 +38,20 @@ class RuntimeConfig:
     @classmethod
     def from_env(cls) -> "RuntimeConfig":
         return cls(
-            environment=os.getenv("PLATFORM_ENV", "development"),
-            audit_database_url=os.getenv(
-                "PLATFORM_AUDIT_DATABASE_URL", "sqlite+aiosqlite:///:memory:"
-            ),
-            kafka_bootstrap=os.getenv("PLATFORM_KAFKA_BOOTSTRAP"),
-            kafka_topic=os.getenv("PLATFORM_KAFKA_TOPIC", "domain.events"),
-            minio_endpoint=os.getenv("PLATFORM_MINIO_ENDPOINT"),
-            minio_access_key=os.getenv("PLATFORM_MINIO_ACCESS_KEY"),
-            minio_secret_key=os.getenv("PLATFORM_MINIO_SECRET_KEY"),
-            minio_secure=os.getenv("PLATFORM_MINIO_SECURE", "false").lower() == "true",
-            qdrant_url=os.getenv("PLATFORM_QDRANT_URL"),
-            graphiti_url=os.getenv("PLATFORM_GRAPHITI_URL"),
-            otel_endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
-            oidc_issuer=os.getenv("PLATFORM_OIDC_ISSUER"),
-            oidc_audience=os.getenv("PLATFORM_OIDC_AUDIENCE"),
+            environment=os.getenv(env_keys.ENV, "development"),
+            audit_database_url=os.getenv(env_keys.AUDIT_DATABASE_URL, "sqlite+aiosqlite:///:memory:"),
+            data_dir=os.getenv(env_keys.DATA_DIR),
+            kafka_bootstrap=os.getenv(env_keys.KAFKA_BOOTSTRAP),
+            kafka_topic=os.getenv(env_keys.KAFKA_TOPIC, "domain.events"),
+            minio_endpoint=os.getenv(env_keys.MINIO_ENDPOINT),
+            minio_access_key=os.getenv(env_keys.MINIO_ACCESS_KEY),
+            minio_secret_key=os.getenv(env_keys.MINIO_SECRET_KEY),
+            minio_secure=os.getenv(env_keys.MINIO_SECURE, "false").lower() == "true",
+            qdrant_url=os.getenv(env_keys.QDRANT_URL),
+            graphiti_url=os.getenv(env_keys.GRAPHITI_URL),
+            otel_endpoint=os.getenv(env_keys.OTEL_EXPORTER_OTLP_ENDPOINT),
+            oidc_issuer=os.getenv(env_keys.OIDC_ISSUER),
+            oidc_audience=os.getenv(env_keys.OIDC_AUDIENCE),
         )
 
     @property
@@ -98,7 +99,7 @@ class ConfigReloader:
     """从环境重新读取配置并报告变化；连接参数变化需要重建运行时组件。"""
 
     REBUILD_FIELDS = frozenset({
-        "environment", "audit_database_url", "kafka_bootstrap", "kafka_topic",
+        "environment", "audit_database_url", "data_dir", "kafka_bootstrap", "kafka_topic",
         "minio_endpoint", "minio_access_key", "minio_secret_key", "minio_secure",
         "qdrant_url", "graphiti_url", "otel_endpoint",
     })

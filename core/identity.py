@@ -15,6 +15,7 @@ from typing import Protocol
 import jwt
 
 from core.errors import AuthenticationError
+from core.infra import env_keys
 
 PBKDF2_ALGORITHM = "pbkdf2_sha256"
 PBKDF2_ITERATIONS = 200_000
@@ -30,9 +31,19 @@ class Identity:
     tenant: str
     scopes: frozenset[str]
     source: str = SOURCE_PASSWORD
+    on_behalf_of: "Identity | None" = None
 
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
+
+    def with_scopes(self, scopes: frozenset[str]) -> "Identity":
+        return Identity(
+            subject=self.subject,
+            tenant=self.tenant,
+            scopes=scopes,
+            source=self.source,
+            on_behalf_of=self.on_behalf_of,
+        )
 
 
 class IdentityProvider(Protocol):
@@ -114,20 +125,20 @@ class LocalTokenIssuer:
 
     @classmethod
     def from_env(cls) -> "LocalTokenIssuer":
-        production = os.getenv("PLATFORM_ENV") == "production"
-        secret = os.getenv("PLATFORM_PASSWORD_JWT_SECRET")
+        production = os.getenv(env_keys.ENV) == "production"
+        secret = os.getenv(env_keys.PASSWORD_JWT_SECRET)
         if not secret:
             if production:
                 raise AuthenticationError("生产环境必须配置 PLATFORM_PASSWORD_JWT_SECRET")
             secret = "dev-only-local-token-secret"
         return cls(
             secret=secret,
-            issuer=os.getenv("PLATFORM_LOCAL_TOKEN_ISSUER", "domain-platform"),
-            audience=os.getenv("PLATFORM_LOCAL_TOKEN_AUDIENCE", "domain-platform-web"),
-            expires_in=int(os.getenv("PLATFORM_LOCAL_TOKEN_TTL", "3600")),
+            issuer=os.getenv(env_keys.LOCAL_TOKEN_ISSUER, "domain-platform"),
+            audience=os.getenv(env_keys.LOCAL_TOKEN_AUDIENCE, "domain-platform-web"),
+            expires_in=int(os.getenv(env_keys.LOCAL_TOKEN_TTL, "3600")),
         )
 
-    def issue(self, identity: Identity) -> str:
+    def issue(self, identity: Identity, *, on_behalf_of: Identity | None = None) -> str:
         now = int(time.time())
         claims = {
             "sub": identity.subject,
@@ -139,6 +150,14 @@ class LocalTokenIssuer:
             "iat": now,
             "exp": now + self._expires_in,
         }
+        if on_behalf_of is not None:
+            claims.update(
+                {
+                    "obo_sub": on_behalf_of.subject,
+                    "obo_tenant": on_behalf_of.tenant,
+                    "obo_scope": " ".join(sorted(on_behalf_of.scopes)),
+                }
+            )
         return jwt.encode(claims, self._secret, algorithm="HS256")
 
     def resolve(self, token: str) -> Identity:
@@ -155,11 +174,23 @@ class LocalTokenIssuer:
             raise AuthenticationError(f"平台 token 校验失败: {exc}") from exc
         raw_scopes = claims.get("scope", "")
         scopes = frozenset(str(raw_scopes).split()) if isinstance(raw_scopes, str) else frozenset()
+        obo_sub = str(claims.get("obo_sub", "")).strip()
+        obo_tenant = str(claims.get("obo_tenant", "")).strip()
+        raw_obo_scopes = claims.get("obo_scope", "")
+        obo_scopes = (
+            frozenset(str(raw_obo_scopes).split())
+            if isinstance(raw_obo_scopes, str) else frozenset()
+        )
+        on_behalf_of = (
+            Identity(subject=obo_sub, tenant=obo_tenant, scopes=obo_scopes)
+            if obo_sub and obo_tenant else None
+        )
         return Identity(
             subject=str(claims["sub"]),
             tenant=str(claims["tenant"]),
             scopes=scopes,
             source=str(claims.get("source", SOURCE_PASSWORD)),
+            on_behalf_of=on_behalf_of,
         )
 
 
@@ -172,8 +203,8 @@ class PasswordAuthService:
 
     @classmethod
     def from_env(cls) -> "PasswordAuthService":
-        store_path = os.getenv("PLATFORM_USER_STORE", "config/users.json")
-        if os.getenv("PLATFORM_ENV") == "production" and store_path == "config/users.json":
+        store_path = os.getenv(env_keys.USER_STORE, "config/users.json")
+        if os.getenv(env_keys.ENV) == "production" and store_path == "config/users.json":
             raise AuthenticationError(
                 "生产环境必须配置 PLATFORM_USER_STORE 指向外部用户库"
             )
@@ -225,17 +256,17 @@ class OidcIdentityProvider:
     def from_env(cls) -> "OidcIdentityProvider":
         algorithms = tuple(
             item.strip()
-            for item in os.getenv("PLATFORM_OIDC_ALGORITHMS", "RS256").split(",")
+            for item in os.getenv(env_keys.OIDC_ALGORITHMS, "RS256").split(",")
             if item.strip()
         )
         return cls(
-            issuer=os.environ["PLATFORM_OIDC_ISSUER"],
-            audience=os.environ["PLATFORM_OIDC_AUDIENCE"],
-            jwks_url=os.getenv("PLATFORM_OIDC_JWKS_URL"),
-            client_secret=os.getenv("PLATFORM_OIDC_CLIENT_SECRET"),
+            issuer=os.environ[env_keys.OIDC_ISSUER],
+            audience=os.environ[env_keys.OIDC_AUDIENCE],
+            jwks_url=os.getenv(env_keys.OIDC_JWKS_URL),
+            client_secret=os.getenv(env_keys.OIDC_CLIENT_SECRET),
             algorithms=algorithms,
-            scope_claim=os.getenv("PLATFORM_OIDC_SCOPE_CLAIM", "scope"),
-            tenant_claim=os.getenv("PLATFORM_OIDC_TENANT_CLAIM", "tenant"),
+            scope_claim=os.getenv(env_keys.OIDC_SCOPE_CLAIM, "scope"),
+            tenant_claim=os.getenv(env_keys.OIDC_TENANT_CLAIM, "tenant"),
         )
 
     def resolve(self, token: str) -> Identity:
@@ -277,8 +308,22 @@ class OidcIdentityProvider:
             scopes = frozenset(str(scope) for scope in raw_scopes)
         else:
             scopes = frozenset()
+        obo_sub = str(claims.get("obo_sub", "")).strip()
+        obo_tenant = str(claims.get("obo_tenant", "")).strip()
+        raw_obo_scopes = claims.get("obo_scope", "")
+        if isinstance(raw_obo_scopes, str):
+            obo_scopes = frozenset(raw_obo_scopes.split())
+        elif isinstance(raw_obo_scopes, list):
+            obo_scopes = frozenset(str(scope) for scope in raw_obo_scopes)
+        else:
+            obo_scopes = frozenset()
+        on_behalf_of = (
+            Identity(subject=obo_sub, tenant=obo_tenant, scopes=obo_scopes)
+            if obo_sub and obo_tenant else None
+        )
         return Identity(
-            subject=subject, tenant=tenant, scopes=scopes, source=SOURCE_OIDC
+            subject=subject, tenant=tenant, scopes=scopes, source=SOURCE_OIDC,
+            on_behalf_of=on_behalf_of,
         )
 
 
@@ -327,9 +372,9 @@ def development_identity_provider() -> StaticIdentityProvider:
 
 def identity_provider_from_env() -> IdentityProvider:
     """按环境组合身份实现；生产未配置 OIDC 时 fail-closed。"""
-    production = os.getenv("PLATFORM_ENV") == "production"
-    issuer = os.getenv("PLATFORM_OIDC_ISSUER")
-    audience = os.getenv("PLATFORM_OIDC_AUDIENCE")
+    production = os.getenv(env_keys.ENV) == "production"
+    issuer = os.getenv(env_keys.OIDC_ISSUER)
+    audience = os.getenv(env_keys.OIDC_AUDIENCE)
     if production and not (issuer and audience):
         raise AuthenticationError(
             "生产环境必须配置 PLATFORM_OIDC_ISSUER 与 PLATFORM_OIDC_AUDIENCE"

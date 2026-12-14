@@ -10,13 +10,15 @@ import yaml
 
 from core.errors import ContractViolationError
 
+SYSTEM_VIEW = "urn:metric:event_observed:v1"
+
 DEFAULT_POLICIES: dict[str, list[str]] = {
     "sales:read": [
-        "urn:metric:order_count:v1", "urn:metric:order_amount:v1",
+        "urn:metric:order_count:v1", "urn:metric:order_amount:v1", SYSTEM_VIEW,
     ],
-    "timeseries:read": ["urn:metric:device_online_rate:v1"],
-    "video:read": ["video:*"],
-    "cua:read": ["trajectory:*"],
+    "timeseries:read": ["urn:metric:device_online_rate:v1", SYSTEM_VIEW],
+    "video:read": ["video:*", SYSTEM_VIEW],
+    "cua:read": ["trajectory:*", SYSTEM_VIEW],
 }
 
 POLICIES_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "policies.yaml"

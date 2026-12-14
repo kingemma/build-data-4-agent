@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 import core.admin_api.app as admin_app_module
 from core.admin_api.app import create_admin_app
+from core.contract_validation import validate
+from core.governance.data_policy import DataPolicyStore
 from core.governance.policy_store import PolicyStore
 from core.semantic_layer.repository import SEMANTICS_DIR, SemanticRepository
 
@@ -63,7 +65,59 @@ def _isolated_client(gateway, tmp_path: Path, monkeypatch) -> TestClient:
     monkeypatch.setattr(gateway.service._resolver, "_repository", repository)
     policy_path = tmp_path / "config" / "policies.yaml"
     monkeypatch.setattr(admin_app_module, "PolicyStore", lambda: PolicyStore(policy_path))
+    data_policy_path = tmp_path / "config" / "data_policies.yaml"
+    real_data_policy_store = DataPolicyStore
+    monkeypatch.setattr(
+        admin_app_module,
+        "DataPolicyStore",
+        lambda *args, **kwargs: real_data_policy_store(data_policy_path),
+    )
     return TestClient(create_admin_app(gateway))
+
+
+def test_admin_api_manages_data_policies(gateway, tmp_path, monkeypatch):
+    client = _isolated_client(gateway, tmp_path, monkeypatch)
+    headers = {"X-Auth-Token": "token-admin"}
+
+    before = client.get("/api/v1/data-policies", headers=headers)
+    assert before.status_code == 200
+    assert before.json()["policies"] == {}
+
+    payload = {
+        "policies": {
+            "sales:read": {
+                "rows": [{"field": "region", "allowed_values": ["华东区"]}],
+                "columns": {"analytics.sales.orders": {"deny": ["amount"]}}
+            }
+        }
+    }
+    saved = client.patch("/api/v1/data-policies", headers=headers, json=payload)
+    assert saved.status_code == 200
+    assert saved.json()["policies"]["sales:read"]["rows"][0]["field"] == "region"
+
+    listed = client.get("/api/v1/data-policies", headers=headers).json()
+    assert listed["policies"]["sales:read"]["columns"]["analytics.sales.orders"]["deny"] == [
+        "amount"
+    ]
+
+    invalid = client.patch(
+        "/api/v1/data-policies",
+        headers=headers,
+        json={"policies": {"sales:read": {"rows": [{"field": "region", "allowed_values": []}]}}},
+    )
+    assert invalid.status_code == 400
+
+
+async def test_admin_api_exposes_v2_traces(gateway, tmp_path, monkeypatch):
+    client = _isolated_client(gateway, tmp_path, monkeypatch)
+    await gateway.service.search_context("订单", "token-sales-read")
+
+    response = client.get(
+        "/api/v1/traces/v2", headers={"X-Auth-Token": "token-admin"}
+    )
+    assert response.status_code == 200
+    assert response.json()
+    validate(response.json()[-1], "agent_trace_v2.schema.json")
 
 
 def test_admin_api_persists_metric_display_edit(gateway, tmp_path, monkeypatch):
@@ -149,3 +203,39 @@ def test_admin_api_persists_policy_replacement(gateway, tmp_path, monkeypatch):
     assert invalid.status_code == 400
     document = yaml.safe_load(policies_path.read_text(encoding="utf-8"))
     assert document["policies"] == {"ops:read": ["device:*"]}
+
+def test_sources_are_tenant_isolated(gateway, tmp_path, monkeypatch):
+    """数据源按 tenant 隔离：beta 不得看到 acme 的数据源。"""
+    client = _isolated_client(gateway, tmp_path, monkeypatch)
+    acme = {"X-Auth-Token": "token-admin"}          # acme/admin
+    # beta 用拥有 admin scope 的本地 JWT 需要另签，这里用 dev 身份注入一个 beta admin 令牌。
+    # acme 新建一个数据源（此时 provider 仍是默认，token-admin 可用）
+    created = client.post(
+        "/api/v1/sources", headers=acme,
+        json={"id": "acme-only", "type": "business_system"},
+    )
+    assert created.status_code == 201
+    acme_ids = {item["id"] for item in client.get("/api/v1/sources", headers=acme).json()}
+
+    # 切到 beta admin 身份，验证隔离
+    from core.identity import Identity, StaticIdentityProvider
+
+    beta_provider = StaticIdentityProvider(
+        {
+            "beta-admin": Identity(
+                subject="beta-admin", tenant="beta",
+                scopes=frozenset({"admin:read", "admin:write"}),
+            )
+        }
+    )
+    monkeypatch.setattr(gateway.service._permissions, "_identity_provider", beta_provider)
+    beta = {"X-Auth-Token": "beta-admin"}
+    beta_ids = {item["id"] for item in client.get("/api/v1/sources", headers=beta).json()}
+    assert "acme-only" in acme_ids
+    assert "acme-only" not in beta_ids
+
+    # beta 不能改/删 acme 的数据源
+    assert client.patch(
+        "/api/v1/sources/acme-only", headers=beta, json={"health": "down"}
+    ).status_code == 404
+    assert client.delete("/api/v1/sources/acme-only", headers=beta).status_code == 404

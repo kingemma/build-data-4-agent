@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import Status, StatusCode, get_current_span
 from pydantic import BaseModel
 
 from core.adapter_sdk.base import SourceAdapter
@@ -33,14 +34,20 @@ from core.errors import (
     AdapterError,
     FatalAdapterError,
     FactNotFoundError,
+    PermissionDeniedError,
     PlatformError,
 )
 from core.governance.audit import AuditTrail
 from core.governance.evaluation_metrics import MetricsRegistry
 from core.governance.injection_guard import InjectionGuard
-from core.governance.trace_feedback import AgentTrace, TraceFeedbackLoop
+from core.governance.trace_feedback import (
+    AgentTrace,
+    AgentTraceV2,
+    PolicyDecision,
+    TraceFeedbackLoop,
+)
 from core.identity import Identity
-from core.models import HealthStatus, SourceType, UnifiedEvent
+from core.models import HealthStatus, SourceType, UnifiedEvent, new_ulid
 from core.normalization.event_store import EventStore
 from core.semantic_layer.resolver import SemanticResolver
 from core.temporal_memory.protocol import TemporalMemory, TemporalRecord
@@ -49,6 +56,11 @@ from core.temporal_memory.protocol import TemporalMemory, TemporalRecord
 class TimeWindow(BaseModel):
     start: datetime
     end: datetime
+
+
+_policy_decisions_var: ContextVar[list[PolicyDecision] | None] = ContextVar(
+    "gateway_policy_decisions", default=None
+)
 
 
 class GatewayService:
@@ -80,6 +92,7 @@ class GatewayService:
         self._metrics = metrics_registry
         self._health = health or AdapterHealthRegistry()
         self._auth_refresh = auth_refresh or AuthRefreshRegistry()
+        self._trace_steps: dict[str, int] = {}
 
     async def initialize(self) -> None:
         await self._audit.initialize()
@@ -162,7 +175,26 @@ class GatewayService:
         events = await self._store.search(
             tenant=identity.tenant, query=query, as_of=as_of, limit=1000
         )
-        return [event for event in events if self._permissions.can_read_event(identity, event)]
+        visible: list[UnifiedEvent] = []
+        for event in events:
+            if not self._permissions.can_read_event(identity, event):
+                self._record_policy_decision(
+                    kind="row", decision="deny", target=event.event_id,
+                    reason="事件 ACL 不可见",
+                )
+                continue
+            try:
+                payload = await self._resolver.payload_store.load(event.payload_ref)
+            except KeyError:
+                payload = None
+            if self._permissions.can_read_payload(identity, payload):
+                visible.append(event)
+            else:
+                self._record_policy_decision(
+                    kind="row", decision="deny", target=event.payload_schema,
+                    reason="行策略不可见",
+                )
+        return visible
 
     async def _event_by_fact_id(self, identity: Identity, fact_id: str) -> UnifiedEvent:
         event_id = fact_id.removeprefix("fact-")
@@ -193,41 +225,65 @@ class GatewayService:
         provenance_ids: list[str] = []
         decision = "deny"
         reason = ""
-        with self._audit.start_span(
-            tool_name, subject=identity.subject, tenant=identity.tenant,
-            param_summary=param_summary,
-        ) as span:
-            try:
-                self._permissions.authorize_identity(identity, tool_name)
-                result, provenance_ids = await operation(identity)
-                decision = "allow"
-                span.set_attribute("mcp.provenance_count", len(provenance_ids))
-                sanitized, injection_reasons = self._injection_guard.sanitize_json(result)
-                if injection_reasons:
-                    span.set_attribute("mcp.injection_detected", True)
-                    span.set_attribute("mcp.injection_reasons", str(injection_reasons)[:512])
-                await self._trace_feedback.record(
-                    AgentTrace(
-                        subject=identity.subject,
-                        tenant=identity.tenant,
+        result: Any = None
+        injection_reasons: list[str] = []
+        policy_decisions: list[PolicyDecision] = []
+        context_token = _policy_decisions_var.set(policy_decisions)
+        try:
+            with self._audit.start_span(
+                tool_name, subject=identity.subject, tenant=identity.tenant,
+                param_summary=param_summary,
+            ) as span:
+                try:
+                    self._permissions.authorize_identity(identity, tool_name)
+                    result, provenance_ids = await operation(identity)
+                    decision = "allow"
+                    span.set_attribute("mcp.provenance_count", len(provenance_ids))
+                    sanitized, injection_reasons = self._injection_guard.sanitize_json(result)
+                    if injection_reasons:
+                        span.set_attribute("mcp.injection_detected", True)
+                        span.set_attribute("mcp.injection_reasons", str(injection_reasons)[:512])
+                        policy_decisions.append(
+                            PolicyDecision(
+                                kind="injection", decision="mask", target="result",
+                                reason=";".join(injection_reasons),
+                            )
+                        )
+                    await self._trace_feedback.record(
+                        AgentTrace(
+                            subject=identity.subject,
+                            tenant=identity.tenant,
+                            tool=tool_name,
+                            params=param_summary,
+                            fact_ids=self._extract_fact_ids(result),
+                            injection_reasons=injection_reasons,
+                        )
+                    )
+                    return sanitized
+                except PlatformError as exc:
+                    reason = exc.message
+                    span.set_status(Status(StatusCode.ERROR, exc.code))
+                    span.set_attribute("mcp.denial_reason", exc.message)
+                    span.set_attribute("policy.decisions", str([item.model_dump() for item in policy_decisions])[:512])
+                    raise
+                finally:
+                    await self._write_audit(
+                        subject=identity.subject, tenant=identity.tenant, tool=tool_name,
+                        param_summary=param_summary, decision=decision, reason=reason,
+                        provenance_ids=provenance_ids, duration_ms=self._elapsed_ms(started),
+                    )
+                    await self._record_agent_trace_v2(
+                        identity=identity,
                         tool=tool_name,
                         params=param_summary,
-                        fact_ids=self._extract_fact_ids(result),
+                        result=result,
+                        decision=decision,
+                        reason=reason,
                         injection_reasons=injection_reasons,
+                        policy_decisions=policy_decisions,
                     )
-                )
-                return sanitized
-            except PlatformError as exc:
-                reason = exc.message
-                span.set_status(Status(StatusCode.ERROR, exc.code))
-                span.set_attribute("mcp.denial_reason", exc.message)
-                raise
-            finally:
-                await self._write_audit(
-                    subject=identity.subject, tenant=identity.tenant, tool=tool_name,
-                    param_summary=param_summary, decision=decision, reason=reason,
-                    provenance_ids=provenance_ids, duration_ms=self._elapsed_ms(started),
-                )
+        finally:
+            _policy_decisions_var.reset(context_token)
 
     @staticmethod
     def _elapsed_ms(started: float) -> int:
@@ -247,6 +303,108 @@ class GatewayService:
         if isinstance(fact, dict) and "fact_id" in fact:
             return [fact["fact_id"]]
         return []
+
+    @staticmethod
+    def _record_policy_decision(
+        *, kind: str, decision: str, target: str, reason: str = ""
+    ) -> None:
+        decisions = _policy_decisions_var.get()
+        if decisions is None:
+            return
+        decisions.append(
+            PolicyDecision(kind=kind, decision=decision, target=target, reason=reason)
+        )
+
+    async def _extract_lineage_refs(
+        self, payload: Any, fact_ids: list[str]
+    ) -> tuple[list[str], list[str]]:
+        assets: set[str] = set()
+        columns: set[str] = set()
+        if isinstance(payload, dict):
+            for node in payload.get("chain", []) or []:
+                if not isinstance(node, dict):
+                    continue
+                if node.get("node") == "asset" and node.get("id"):
+                    assets.add(str(node["id"]))
+                if node.get("node") == "column" and node.get("id"):
+                    columns.add(str(node["id"]))
+            for mapping in payload.get("field_mappings", []) or []:
+                if not isinstance(mapping, dict) or not mapping.get("asset_ref"):
+                    continue
+                asset_ref = str(mapping["asset_ref"])
+                assets.add(asset_ref)
+                columns.add(f"{asset_ref}.{mapping.get('source_field')}")
+        for fact_id in fact_ids:
+            resolved = self._resolver.get(fact_id)
+            if resolved is None:
+                continue
+            for mapping in resolved.mappings:
+                if not mapping.asset_ref:
+                    continue
+                assets.add(mapping.asset_ref)
+                columns.add(f"{mapping.asset_ref}.{mapping.source_field}")
+        return sorted(assets), sorted(columns)
+
+    async def _record_agent_trace_v2(
+        self,
+        *,
+        identity: Identity,
+        tool: str,
+        params: dict[str, Any],
+        result: Any,
+        decision: str,
+        reason: str,
+        injection_reasons: list[str],
+        policy_decisions: list[PolicyDecision],
+    ) -> None:
+        current = get_current_span()
+        span_context = current.get_span_context()
+        if span_context.is_valid:
+            session_id = format(span_context.trace_id, "032x")
+            span_id = format(span_context.span_id, "016x")
+        else:
+            session_id = new_ulid()
+            span_id = "0" * 16
+        parent = getattr(current, "parent", None)
+        parent_context = (
+            parent.get_span_context() if hasattr(parent, "get_span_context") else None
+        )
+        parent_span_id = (
+            format(parent_context.span_id, "016x")
+            if parent_context is not None and parent_context.is_valid
+            else ""
+        )
+        step_index = self._trace_steps.get(session_id, 0)
+        self._trace_steps[session_id] = step_index + 1
+        fact_ids = self._extract_fact_ids(result)
+        asset_refs, column_ids = await self._extract_lineage_refs(result, fact_ids)
+        if decision == "deny" and not any(
+            item.decision == "deny" for item in policy_decisions
+        ):
+            policy_decisions.append(
+                PolicyDecision(kind="view", decision="deny", target=tool, reason=reason)
+            )
+        trace = AgentTraceV2(
+            session_id=session_id,
+            span_id=span_id,
+            parent_span_id=parent_span_id,
+            step_index=step_index,
+            subject=identity.subject,
+            tenant=identity.tenant,
+            tool=tool,
+            effective_scopes=sorted(identity.scopes),
+            obo_subject=identity.on_behalf_of.subject if identity.on_behalf_of else "",
+            params=params,
+            fact_ids=fact_ids,
+            asset_refs=asset_refs,
+            column_ids=column_ids,
+            policy_decisions=list(policy_decisions),
+            injection_reasons=list(injection_reasons),
+        )
+        try:
+            await self._trace_feedback.record_v2(trace)
+        except Exception as exc:
+            current.set_attribute("trace.v2_error", str(exc)[:256])
 
     async def _write_audit(
         self, *, subject: str, tenant: str, tool: str, param_summary: dict[str, Any],
@@ -301,11 +459,51 @@ class GatewayService:
                 source for source in self._health.degraded_sources()
                 if source in hit_sources
             ]
+            filtered_urns: list[str] = []
+            column_denied_urns: list[str] = []
+
+            def view_filter(metric_urn: str) -> bool:
+                allowed = self._permissions.can_read_view(identity, metric_urn)
+                if not allowed:
+                    filtered_urns.append(metric_urn)
+                    self._record_policy_decision(
+                        kind="view", decision="deny", target=metric_urn,
+                        reason="视图不可见",
+                    )
+                return allowed
+
+            def fact_filter(metric_urn: str, mappings: list[Any]) -> bool:
+                allowed = self._permissions.can_read_mappings(identity, mappings)
+                if not allowed:
+                    column_denied_urns.append(metric_urn)
+                    self._record_policy_decision(
+                        kind="column", decision="deny", target=metric_urn,
+                        reason="列策略不可见",
+                    )
+                return allowed
+
             package = await build_context_package(
                 query_intent=query, as_of=effective_as_of, events=events,
                 identity=identity, token_budget=token_budget, resolver=self._resolver,
-                degraded_sources=degraded,
+                degraded_sources=degraded, view_filter=view_filter,
+                fact_filter=fact_filter,
             )
+            for metric_urn in dict.fromkeys(filtered_urns):
+                await self._write_audit(
+                    subject=identity.subject, tenant=identity.tenant,
+                    tool="search_context",
+                    param_summary={"query": query[:200], "metric_urn": metric_urn},
+                    decision="deny", reason=f"视图不可见: {metric_urn}",
+                    provenance_ids=[], duration_ms=0,
+                )
+            for metric_urn in dict.fromkeys(column_denied_urns):
+                await self._write_audit(
+                    subject=identity.subject, tenant=identity.tenant,
+                    tool="search_context",
+                    param_summary={"query": query[:200], "metric_urn": metric_urn},
+                    decision="deny", reason=f"列策略不可见: {metric_urn}",
+                    provenance_ids=[], duration_ms=0,
+                )
             scores = await self._trace_feedback.boosted_fact_ids(
                 tenant=identity.tenant, query=query
             )
@@ -333,6 +531,8 @@ class GatewayService:
             if resolved is None:
                 event = await self._event_by_fact_id(identity, fact_id)
                 resolved = (await self._resolver.resolve([event], "", event.event_time))[0]
+            if not self._permissions.can_read_mappings(identity, resolved.mappings):
+                raise PermissionDeniedError(f"列策略不可见: {fact_id}")
             payload = {
                 "fact": resolved.fact.model_dump(mode="json"),
                 "lineage": lineage_for(resolved.events[0]),
@@ -348,6 +548,10 @@ class GatewayService:
     async def explain_provenance(self, fact_id: str, auth_token: str | None = None) -> dict[str, Any]:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
             resolved = self._resolver.get(fact_id)
+            if resolved is not None and not self._permissions.can_read_mappings(
+                identity, resolved.mappings
+            ):
+                raise PermissionDeniedError(f"列策略不可见: {fact_id}")
             if resolved is None:
                 event = await self._event_by_fact_id(identity, fact_id)
                 chain = [
@@ -363,17 +567,28 @@ class GatewayService:
                 {"node": "metric_definition", "id": resolved.metric.metric_urn,
                  "display_name": resolved.metric.display_name},
             ]
-            chain.extend(
-                {
-                    "node": "field_mapping",
-                    "id": mapping.source_field,
-                    "source_schema": mapping.source_schema,
-                    "transform": mapping.transform,
-                    "confidence": mapping.confidence,
-                    "valid_from": mapping.valid_from.isoformat(),
-                }
-                for mapping in resolved.mappings
-            )
+            for mapping in resolved.mappings:
+                chain.append(
+                    {
+                        "node": "field_mapping",
+                        "id": mapping.source_field,
+                        "source_schema": mapping.source_schema,
+                        "asset_ref": mapping.asset_ref,
+                        "transform": mapping.transform,
+                        "confidence": mapping.confidence,
+                        "valid_from": mapping.valid_from.isoformat(),
+                    }
+                )
+                if mapping.asset_ref:
+                    chain.append({"node": "asset", "id": mapping.asset_ref})
+                    chain.append(
+                        {
+                            "node": "column",
+                            "id": f"{mapping.asset_ref}.{mapping.source_field}",
+                            "asset_ref": mapping.asset_ref,
+                            "column": mapping.source_field,
+                        }
+                    )
             for event in resolved.events:
                 chain.append({"node": "unified_event", "id": event.event_id})
             chain.append(
@@ -420,6 +635,8 @@ class GatewayService:
                     has_field_mapping = False
                     points.append(Point(event.event_time, 1.0))
                     continue
+                if not self._permissions.can_read_mappings(identity, mappings):
+                    raise PermissionDeniedError(f"列策略不可见: {metric_urn}")
                 payload = await self._resolver.payload_store.load(event.payload_ref)
                 field = mappings[0].source_field
                 if field not in payload:

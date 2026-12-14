@@ -1,0 +1,4 @@
+# pnpm 11 要求显式批准依赖安装脚本；这两个包用于 Vite/Vue 本地构建。
+allowBuilds:
+  esbuild: true
+  vue-demi: true

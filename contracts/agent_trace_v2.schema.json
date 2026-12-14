@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:agent_trace:v2",
+  "title": "AgentTraceV2",
+  "description": "Agentic Tracing v2：在 v1 轨迹回流基础上增加 span 链、策略决策、OBO 与列级血缘。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "trace_id", "occurred_at", "contract_version", "session_id", "span_id",
+    "parent_span_id", "step_index", "subject", "tenant", "tool",
+    "effective_scopes", "obo_subject", "params", "fact_ids", "asset_refs",
+    "column_ids", "policy_decisions", "followup_behavior", "outcome_score",
+    "injection_reasons"
+  ],
+  "properties": {
+    "trace_id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "contract_version": { "const": "v2" },
+    "session_id": { "type": "string", "minLength": 1 },
+    "span_id": { "type": "string", "minLength": 1 },
+    "parent_span_id": { "type": "string" },
+    "step_index": { "type": "integer", "minimum": 0 },
+    "subject": { "type": "string", "minLength": 1 },
+    "tenant": { "type": "string", "minLength": 1 },
+    "tool": { "type": "string", "minLength": 1 },
+    "effective_scopes": { "type": "array", "items": { "type": "string" } },
+    "obo_subject": { "type": "string" },
+    "params": { "type": "object" },
+    "fact_ids": { "type": "array", "items": { "type": "string" } },
+    "asset_refs": { "type": "array", "items": { "type": "string" } },
+    "column_ids": { "type": "array", "items": { "type": "string" } },
+    "policy_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "decision", "target", "reason"],
+        "properties": {
+          "kind": { "enum": ["view", "row", "column", "injection"] },
+          "decision": { "enum": ["allow", "deny", "mask"] },
+          "target": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "followup_behavior": { "type": "string" },
+    "outcome_score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "injection_reasons": { "type": "array", "items": { "type": "string" } }
+  }
+}

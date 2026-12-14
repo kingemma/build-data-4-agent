@@ -33,6 +33,16 @@ def test_mapping_valid_from_is_honored():
     assert mappings == []
 
 
+def test_field_mapping_carries_asset_reference():
+    repository = SemanticRepository()
+    mappings = repository.mappings_for(
+        "urn:metric:order_amount:v1",
+        "urn:schema:order:v1",
+        datetime(2026, 2, 1, tzinfo=timezone.utc),
+    )
+    assert mappings[0].asset_ref == "analytics.sales.orders"
+
+
 async def test_metric_fact_has_real_value_and_hidden_physical_fields(gateway):
     package = await gateway.service.search_context("订单金额", "token-sales-read")
     validate(package, "context_package.schema.json")
@@ -62,3 +72,21 @@ async def test_explain_provenance_expands_to_source_field(gateway):
     ]
     assert "amount" in fields
     assert any(node["node"] == "metric_definition" for node in provenance["chain"])
+
+
+async def test_explain_provenance_expands_to_asset_and_column(gateway):
+    package = await gateway.service.search_context("订单金额", "token-sales-read")
+    fact = next(
+        item for item in package["facts"]
+        if item["metric_urn"] == "urn:metric:order_amount:v1"
+    )
+    provenance = await gateway.service.explain_provenance(
+        fact["fact_id"], "token-sales-read"
+    )
+
+    assert {"node": "asset", "id": "analytics.sales.orders"} in provenance["chain"]
+    assert any(
+        node["node"] == "column"
+        and node["id"] == "analytics.sales.orders.amount"
+        for node in provenance["chain"]
+    )
