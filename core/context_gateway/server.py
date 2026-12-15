@@ -90,13 +90,15 @@ def create_gateway(
     from core.compression.video import VideoCompressor
     from core.governance import InjectionGuard, MetricsRegistry, TraceFeedbackLoop
     from core.governance.metrics_store import metrics_store_from_env
+    from core.governance.payload_mask import PolicyAwarePayloadStore
     from core.semantic_layer import SemanticRepository, SemanticResolver
     from core.temporal_memory import InMemoryTemporalMemory
 
     components = runtime or build_runtime_components()
     provider = identity_provider or identity_provider_from_env()
     permissions = PermissionGateway(provider)
-    resolver = SemanticResolver(SemanticRepository(), components.payload_store)
+    payload_store = PolicyAwarePayloadStore(components.payload_store, permissions)
+    resolver = SemanticResolver(SemanticRepository(), payload_store)
     if components.config.is_production:
         from core.infra.graphiti_factory import build_graphiti_memory
 
@@ -110,8 +112,8 @@ def create_gateway(
         audit=components.audit,
         semantic_resolver=resolver,
         temporal_memory=temporal_memory,
-        video_compressor=VideoCompressor(components.payload_store),
-        trajectory_compressor=TrajectoryCompressor(components.payload_store),
+        video_compressor=VideoCompressor(payload_store),
+        trajectory_compressor=TrajectoryCompressor(payload_store),
         injection_guard=InjectionGuard(),
         trace_feedback=TraceFeedbackLoop(components.trace_store, temporal_memory),
         metrics_registry=MetricsRegistry(metrics_store_from_env()),
@@ -142,6 +144,8 @@ async def bootstrap_gateway(
 
     with FIXTURE_PATH.open(encoding="utf-8") as handle:
         fixture = json.load(handle)
+    _register_mapping_assets(gateway, fixture)
+
     for record in fixture["records"]:
         event_id = record["event_id"]
         payload_store.add(
@@ -161,3 +165,28 @@ async def bootstrap_gateway(
             code="FIXTURE_INGEST_FAILED",
         )
     return gateway
+
+
+def _register_mapping_assets(gateway: ContextGateway, fixture: dict[str, Any]) -> None:
+    """夹具引导时把语义映射引用的资产登记进目录；运行时须走 Admin API 登记。"""
+    from core.catalog import AssetKind, AssetRecord, Namespace
+
+    catalog = gateway.service._permissions._asset_catalog
+    tenants = sorted(
+        {str(record.get("tenant") or "acme") for record in fixture["records"]}
+    )
+    for tenant in tenants:
+        for mapping in gateway.service._resolver.repository.mappings:
+            if not mapping.asset_ref:
+                continue
+            if catalog.get(mapping.asset_ref, tenant=tenant) is not None:
+                continue
+            catalog.register(
+                AssetRecord(
+                    namespace=Namespace.parse(mapping.asset_ref),
+                    kind=AssetKind.TABLE,
+                    owner="platform",
+                    fields={mapping.source_field: mapping.transform},
+                ),
+                tenant=tenant,
+            )

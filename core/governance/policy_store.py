@@ -1,4 +1,4 @@
-"""权限策略持久化：scope → 可见语义视图映射，写回 config/policies.yaml。"""
+"""权限策略持久化：scope → 可见语义视图映射，定义来自 config/policies.yaml。"""
 
 from __future__ import annotations
 
@@ -10,29 +10,18 @@ import yaml
 
 from core.errors import ContractViolationError
 
-SYSTEM_VIEW = "urn:metric:event_observed:v1"
-
-DEFAULT_POLICIES: dict[str, list[str]] = {
-    "sales:read": [
-        "urn:metric:order_count:v1", "urn:metric:order_amount:v1", SYSTEM_VIEW,
-    ],
-    "timeseries:read": ["urn:metric:device_online_rate:v1", SYSTEM_VIEW],
-    "video:read": ["video:*", SYSTEM_VIEW],
-    "cua:read": ["trajectory:*", SYSTEM_VIEW],
-}
-
 POLICIES_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "policies.yaml"
 
 
 class PolicyStore:
-    """管理策略文件；不存在时返回默认策略，首次写入才落盘并原子替换。"""
+    """管理策略文件；缺失即 fail-closed，写入原子替换。"""
 
     def __init__(self, path: Path = POLICIES_PATH) -> None:
         self._path = path
 
     def load(self) -> dict[str, list[str]]:
         if not self._path.exists():
-            return {scope: list(views) for scope, views in DEFAULT_POLICIES.items()}
+            raise ContractViolationError(f"策略文件不存在: {self._path}")
         with self._path.open(encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
         policies = document.get("policies") if isinstance(document, dict) else None

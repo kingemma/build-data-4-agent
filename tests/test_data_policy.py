@@ -25,6 +25,17 @@ def _identity_provider(identity: Identity):
 
 
 def test_row_policy_filters_payload_and_column_policy_denies_or_masks(tmp_path: Path):
+    from core.catalog import AssetCatalog, AssetKind, AssetRecord, Namespace
+
+    catalog = AssetCatalog(tmp_path / "catalog.json")
+    catalog.register(
+        AssetRecord(
+            namespace=Namespace.parse("analytics.sales.orders"),
+            kind=AssetKind.TABLE,
+            owner="data-team",
+        ),
+        tenant="acme",
+    )
     store = DataPolicyStore(tmp_path / "data_policies.yaml")
     store.replace(
         {
@@ -40,7 +51,9 @@ def test_row_policy_filters_payload_and_column_policy_denies_or_masks(tmp_path: 
         }
     )
     permissions = PermissionGateway(
-        _identity_provider(_identity({"sales:read"})), data_policy_store=store
+        _identity_provider(_identity({"sales:read"})),
+        data_policy_store=store,
+        asset_catalog=catalog,
     )
     identity = permissions.resolve("t")
 

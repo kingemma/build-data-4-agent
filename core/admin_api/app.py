@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import os
-import tempfile
-from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import ValidationError
 
 from core.auth_context import auth_context
-from core.catalog import AssetCatalog, AssetRecord, Namespace
+from core.catalog import AssetCatalog, AssetRecord, Namespace, SourceStore
 from core.context_gateway.server import ContextGateway
 from core.errors import AuthenticationError, ContractViolationError, PlatformError
 from core.governance.data_policy import DataPolicyStore
@@ -19,8 +17,9 @@ from core.governance.evaluation_metrics import MetricsRegistry
 from core.governance.identity_registry import IdentityRegistry
 from core.governance.login_security import LoginSecurity
 from core.governance.policy_store import PolicyStore
-from core.identity import PasswordAuthService
+from core.identity import Identity, LocalTokenIssuer, PasswordAuthService
 from core.infra import env_keys
+from core.infra.paths import default_data_dir
 
 
 def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
@@ -39,47 +38,62 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
     password_auth = PasswordAuthService.from_env()
     login_security = LoginSecurity(service._audit)
     app.state.login_security = login_security
-    sources: list[dict[str, Any]] = [
-        {"id": "airbyte:salesforce:orders", "tenant": "acme", "type": "business_system", "health": "ok"},
-        {"id": "videopipe:rtsp:camera-1", "tenant": "acme", "type": "video", "health": "ok"},
-    ]
     policy_store = PolicyStore()
     app.state.policy_store = policy_store
     data_policy_store = DataPolicyStore()
     app.state.data_policy_store = data_policy_store
     identity_registry = IdentityRegistry()
     app.state.identity_registry = identity_registry
-    data_dir = os.getenv(env_keys.DATA_DIR)
-    catalog_path = (
-        Path(data_dir) / "asset_catalog.json"
-        if data_dir
-        else Path(tempfile.gettempdir()) / "build-data-4-agent" / "asset_catalog.json"
-    )
-    asset_catalog = AssetCatalog(catalog_path)
+    asset_catalog = AssetCatalog(default_data_dir() / "asset_catalog.json")
     app.state.asset_catalog = asset_catalog
+    source_store = SourceStore(default_data_dir() / "sources.json")
+    app.state.source_store = source_store
+
+    def _extract_token(
+        authorization: str | None, x_auth_token: str | None
+    ) -> str:
+        token = None
+        if authorization and authorization.lower().startswith("bearer "):
+            token = authorization.split(" ", 1)[1].strip()
+        elif x_auth_token:
+            token = x_auth_token
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少身份令牌")
+        if identity_registry.is_revoked(token):
+            raise HTTPException(status_code=401, detail="身份令牌已撤销")
+        return token
+
+    def _authorize_token(token: str) -> Identity:
+        with auth_context(token):
+            try:
+                return permissions.authorize(token, "list_capabilities")
+            except PlatformError as exc:
+                raise HTTPException(status_code=403, detail=exc.message) from exc
 
     def require(scope: str):
         async def dependency(
             authorization: str | None = Header(default=None),
             x_auth_token: str | None = Header(default=None),
         ) -> str:
-            token = None
-            if authorization and authorization.lower().startswith("bearer "):
-                token = authorization.split(" ", 1)[1].strip()
-            elif x_auth_token:
-                token = x_auth_token
-            if not token:
-                raise HTTPException(status_code=401, detail="缺少身份令牌")
-            if identity_registry.is_revoked(token):
-                raise HTTPException(status_code=401, detail="身份令牌已撤销")
+            token = _extract_token(authorization, x_auth_token)
+            identity = _authorize_token(token)
+            if scope not in identity.scopes:
+                raise HTTPException(status_code=403, detail=f"缺少 scope: {scope}")
             with auth_context(token):
-                try:
-                    identity = permissions.authorize(token, "list_capabilities")
-                except PlatformError as exc:
-                    raise HTTPException(status_code=403, detail=exc.message) from exc
-                if scope not in identity.scopes:
-                    raise HTTPException(status_code=403, detail=f"缺少 scope: {scope}")
                 yield identity.tenant
+        return dependency
+
+    def require_identity(scope: str):
+        async def dependency(
+            authorization: str | None = Header(default=None),
+            x_auth_token: str | None = Header(default=None),
+        ) -> Identity:
+            token = _extract_token(authorization, x_auth_token)
+            identity = _authorize_token(token)
+            if scope not in identity.scopes:
+                raise HTTPException(status_code=403, detail=f"缺少 scope: {scope}")
+            with auth_context(token):
+                yield identity
         return dependency
 
     @app.post("/api/v1/auth/password")
@@ -102,6 +116,55 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
         tenant = password_auth.tenant_for(username)
         await login_security.record_success(username, tenant or "-")
         return {"access_token": token, "token_type": "Bearer", "expires_in": 3600}
+
+    @app.post("/api/v1/auth/obo")
+    async def issue_obo_token(
+        payload: dict[str, Any],
+        caller: Identity = Depends(require_identity("admin:write")),
+    ):
+        """签发 OBO token：actor 取自调用方身份，scope 只允许收窄不允许提权。"""
+        subject = str(payload.get("subject", "")).strip()
+        scopes = payload.get("scopes")
+        if (
+            not subject
+            or not isinstance(scopes, list)
+            or not scopes
+            or any(not isinstance(item, str) or not item.strip() for item in scopes)
+        ):
+            raise HTTPException(status_code=400, detail="subject 和非空 scopes 数组必填")
+        target_tenant = str(payload.get("tenant") or caller.tenant).strip()
+        if target_tenant != caller.tenant:
+            raise HTTPException(status_code=403, detail="禁止跨租户签发 OBO token")
+        actor_scopes = payload.get("actor_scopes")
+        if actor_scopes is None:
+            actor_scopes = sorted(caller.scopes)
+        if not isinstance(actor_scopes, list) or any(
+            not isinstance(item, str) for item in actor_scopes
+        ):
+            raise HTTPException(status_code=400, detail="actor_scopes 必须是字符串数组")
+        if not set(actor_scopes).issubset(caller.scopes):
+            raise HTTPException(status_code=403, detail="actor_scopes 超出调用方 scope")
+        actor = Identity(
+            subject=caller.subject,
+            tenant=caller.tenant,
+            scopes=frozenset(actor_scopes),
+            source=caller.source,
+        )
+        delegate = Identity(
+            subject=subject, tenant=target_tenant, scopes=frozenset(scopes)
+        )
+        token = LocalTokenIssuer.from_env().issue(actor, on_behalf_of=delegate)
+        return {
+            "access_token": token,
+            "token_type": "Bearer",
+            "expires_in": int(os.getenv(env_keys.LOCAL_TOKEN_TTL, "3600")),
+            "on_behalf_of": {
+                "subject": delegate.subject,
+                "tenant": delegate.tenant,
+                "scopes": sorted(delegate.scopes),
+            },
+            "effective_scopes": sorted(actor.scopes & delegate.scopes),
+        }
 
     def asset_response(asset: AssetRecord) -> dict[str, Any]:
         return {
@@ -149,9 +212,36 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="资产不存在")
         return asset_response(asset)
 
+    @app.patch("/api/v1/assets/{full_name}/scopes")
+    async def update_asset_scopes(
+        full_name: str,
+        payload: dict[str, Any],
+        tenant: str = Depends(require("admin:write")),
+    ):
+        scopes = payload.get("scopes")
+        if not isinstance(scopes, list) or any(not isinstance(item, str) for item in scopes):
+            raise HTTPException(status_code=400, detail="scopes 必须是字符串数组")
+        try:
+            asset = asset_catalog.set_asset_scopes(full_name, tenant=tenant, scopes=scopes)
+        except (ValueError, ValidationError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if asset is None:
+            raise HTTPException(status_code=404, detail="资产不存在")
+        return {
+            **asset_response(asset),
+            "effective_scopes": sorted(
+                asset_catalog.effective_scopes(full_name, tenant=tenant)
+            ),
+        }
+
+    def source_response(record: Any) -> dict[str, Any]:
+        return record.model_dump(mode="json")
+
     @app.get("/api/v1/sources")
     async def list_sources(tenant: str = Depends(require("admin:read"))):
-        return [item for item in sources if item["tenant"] == tenant]
+        return [
+            source_response(record) for record in source_store.list(tenant=tenant)
+        ]
 
     @app.post("/api/v1/sources", status_code=201)
     async def create_source(
@@ -160,16 +250,17 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
         source_id = str(payload.get("id", "")).strip()
         if not source_id:
             raise HTTPException(status_code=400, detail="数据源 id 必填")
-        if any(item["id"] == source_id and item["tenant"] == tenant for item in sources):
-            raise HTTPException(status_code=409, detail="数据源已存在")
-        record = {
-            "id": source_id,
-            "tenant": tenant,
-            "type": str(payload.get("type", "business_system")),
-            "health": str(payload.get("health", "unknown")),
-        }
-        sources.append(record)
-        return record
+        try:
+            record = source_store.create(
+                source_id=source_id,
+                tenant=tenant,
+                source_type=str(payload.get("type", "business_system")),
+                health=str(payload.get("health", "unknown")),
+            )
+        except ValueError as exc:
+            status = 409 if "已存在" in str(exc) else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        return source_response(record)
 
     @app.patch("/api/v1/sources/{source_id}")
     async def update_source(
@@ -177,53 +268,48 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
         payload: dict[str, Any],
         tenant: str = Depends(require("admin:write")),
     ):
-        record = next(
-            (item for item in sources if item["id"] == source_id and item["tenant"] == tenant),
-            None,
-        )
+        try:
+            record = source_store.update(source_id, tenant=tenant, patch=payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if record is None:
             raise HTTPException(status_code=404, detail="数据源不存在")
-        for field in ("type", "health"):
-            if field in payload:
-                record[field] = str(payload[field])
-        return record
+        return source_response(record)
 
     @app.delete("/api/v1/sources/{source_id}", status_code=204)
     async def delete_source(
         source_id: str, tenant: str = Depends(require("admin:write"))
     ):
-        record = next(
-            (item for item in sources if item["id"] == source_id and item["tenant"] == tenant),
-            None,
-        )
-        if record is None:
+        if not source_store.delete(source_id, tenant=tenant):
             raise HTTPException(status_code=404, detail="数据源不存在")
-        sources.remove(record)
 
     @app.post("/api/v1/sources/{source_id}/reconnect")
     async def reconnect_source(
         source_id: str, tenant: str = Depends(require("admin:write"))
     ):
-        record = next(
-            (item for item in sources if item["id"] == source_id and item["tenant"] == tenant),
-            None,
-        )
+        record = source_store.get(source_id, tenant=tenant)
         if record is None:
             raise HTTPException(status_code=404, detail="数据源不存在")
         snapshot = service._health.snapshot(source_id)
-        record["health"] = "ok" if snapshot and snapshot["health"] == "ok" else "unknown"
-        return record
+        health = "ok" if snapshot and snapshot["health"] == "ok" else "unknown"
+        updated = source_store.set_health(source_id, tenant=tenant, health=health)
+        return source_response(updated or record)
 
     @app.get("/api/v1/sources/{source_id}/health")
     async def source_health(
         source_id: str, tenant: str = Depends(require("admin:read"))
     ):
-        if not any(item["id"] == source_id and item["tenant"] == tenant for item in sources):
+        record = source_store.get(source_id, tenant=tenant)
+        if record is None:
             raise HTTPException(status_code=404, detail="数据源不存在")
         snapshot = service._health.snapshot(source_id)
         if snapshot is not None:
             return snapshot
-        raise HTTPException(status_code=404, detail="数据源不存在")
+        return {
+            "source_id": record.id,
+            "tenant": record.tenant,
+            "health": record.health,
+        }
 
     @app.get("/api/v1/metrics")
     async def list_metrics(tenant: str = Depends(require("admin:read"))):

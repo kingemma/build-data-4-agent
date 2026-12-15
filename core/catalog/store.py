@@ -56,10 +56,27 @@ class AssetCatalog:
 
     def set_scopes(self, namespace: str, *, tenant: str, scopes: list[str]) -> None:
         """为 catalog 或 catalog.schema 层级设置默认可见 scope。"""
-        Namespace.parse(namespace) if len(namespace.split(".")) == 3 else None
+        parts = namespace.strip().split(".")
+        if len(parts) not in (1, 2, 3) or any(not part for part in parts):
+            raise ValueError(f"命名空间层级无效: {namespace}")
         document = self._read()
         document["scopes"][self._key(tenant, namespace)] = list(scopes)
         self._write(document)
+
+    def set_asset_scopes(
+        self, full_name: str, *, tenant: str, scopes: list[str]
+    ) -> AssetRecord | None:
+        """更新单个资产的 scopes；资产不存在时返回 None。"""
+        Namespace.parse(full_name)
+        document = self._read()
+        key = self._key(tenant, full_name)
+        raw = document["assets"].get(key)
+        if raw is None:
+            return None
+        raw["scopes"] = list(scopes)
+        document["assets"][key] = raw
+        self._write(document)
+        return AssetRecord.model_validate(raw)
 
     def effective_scopes(self, full_name: str, *, tenant: str) -> set[str]:
         asset = self.get(full_name, tenant=tenant)

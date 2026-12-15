@@ -31,6 +31,8 @@ class ScopePolicy(BaseModel):
 
     rows: list[RowRule] = Field(default_factory=list)
     columns: dict[str, ColumnRule] = Field(default_factory=dict)
+    deny_tags: list[str] = Field(default_factory=list)
+    require_tags: list[str] = Field(default_factory=list)
 
 
 class DataPolicyDocument(BaseModel):

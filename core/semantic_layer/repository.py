@@ -49,6 +49,10 @@ class SemanticRepository:
     def system_metric(self) -> MetricDefinition:
         return self._metrics[SYSTEM_METRIC_URN]
 
+    @property
+    def mappings(self) -> list[FieldMapping]:
+        return list(self._mappings)
+
     def entity(self, entity_type: str) -> EntityDefinition:
         return self._entities[entity_type]
 

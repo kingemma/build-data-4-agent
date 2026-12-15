@@ -149,3 +149,112 @@ export function updatePolicies(
     body: JSON.stringify({ policies }),
   })
 }
+
+export interface AssetRow {
+  full_name: string
+  namespace: string
+  kind: string
+  owner: string
+  fields: Record<string, string>
+  tags: string[]
+  scopes: string[]
+  source_ref: string
+}
+
+export interface AssetCreatePayload {
+  namespace: string
+  kind: string
+  owner: string
+  fields?: Record<string, string>
+  tags?: string[]
+  scopes?: string[]
+  source_ref?: string
+}
+
+export function getAssets(): Promise<AssetRow[]> {
+  return getJson<AssetRow[]>('/assets')
+}
+
+export function createAsset(payload: AssetCreatePayload): Promise<AssetRow> {
+  return request('/assets', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export function updateAssetScopes(
+  fullName: string,
+  scopes: string[],
+): Promise<AssetRow & { effective_scopes: string[] }> {
+  return request(`/assets/${encodeURIComponent(fullName)}/scopes`, {
+    method: 'PATCH',
+    body: JSON.stringify({ scopes }),
+  })
+}
+
+export interface RowRule {
+  field: string
+  allowed_values: string[]
+}
+
+export interface ColumnRule {
+  deny: string[]
+  mask: string[]
+}
+
+export interface ScopePolicy {
+  rows: RowRule[]
+  columns: Record<string, ColumnRule>
+  deny_tags: string[]
+  require_tags: string[]
+}
+
+export interface DataPolicyDocument {
+  version: string
+  policies: Record<string, ScopePolicy>
+}
+
+export function getDataPolicies(): Promise<DataPolicyDocument> {
+  return getJson<DataPolicyDocument>('/data-policies')
+}
+
+export function updateDataPolicies(
+  policies: Record<string, ScopePolicy>,
+): Promise<DataPolicyDocument> {
+  return request('/data-policies', {
+    method: 'PATCH',
+    body: JSON.stringify({ policies }),
+  })
+}
+
+export interface PolicyDecision {
+  kind: string
+  decision: string
+  target: string
+  reason: string
+}
+
+export interface TraceV2Row {
+  trace_id: string
+  occurred_at: string
+  session_id: string
+  span_id: string
+  step_index: number
+  subject: string
+  tenant: string
+  tool: string
+  effective_scopes: string[]
+  obo_subject: string
+  params: Record<string, unknown>
+  fact_ids: string[]
+  asset_refs: string[]
+  column_ids: string[]
+  policy_decisions: PolicyDecision[]
+  injection_reasons: string[]
+  followup_behavior: string
+  outcome_score: number | null
+  plan: Record<string, unknown>
+  result: Record<string, unknown>
+  root_cause: string
+}
+
+export function getTracesV2(): Promise<TraceV2Row[]> {
+  return getJson<TraceV2Row[]>('/traces/v2')
+}

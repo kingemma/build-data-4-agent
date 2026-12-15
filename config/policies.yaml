@@ -1,0 +1,15 @@
+version: "1.0.0"
+policies:
+  sales:read:
+    - urn:metric:order_count:v1
+    - urn:metric:order_amount:v1
+    - urn:metric:event_observed:v1
+  timeseries:read:
+    - urn:metric:device_online_rate:v1
+    - urn:metric:event_observed:v1
+  video:read:
+    - "video:*"
+    - urn:metric:event_observed:v1
+  cua:read:
+    - "trajectory:*"
+    - urn:metric:event_observed:v1

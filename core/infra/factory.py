@@ -9,8 +9,9 @@ from core.governance.trace_feedback import TraceStore
 from core.infra.adapters import KafkaEventStore, MinioPayloadStore, PersistentTraceStore
 from core.infra.artifacts import verify_runtime_artifacts
 from core.infra.config import RuntimeConfig
-from core.normalization.event_store import EventStore, InMemoryEventStore
-from core.semantic_layer.payload_store import InMemoryPayloadStore, PayloadStore
+from core.infra.paths import default_data_dir
+from core.normalization.event_store import EventStore
+from core.semantic_layer.payload_store import PayloadStore
 
 
 @dataclass(frozen=True)
@@ -23,31 +24,26 @@ class RuntimeComponents:
 
 
 def build_runtime_components(config: RuntimeConfig | None = None) -> RuntimeComponents:
-    """开发环境返回内存实现；生产环境使用 PRD 指定组件并前置校验。"""
+    """开发态默认使用持久化文件存储；生产环境使用 PRD 指定组件并前置校验。"""
     config = config or RuntimeConfig.from_env()
     if not config.is_production:
-        if config.data_dir:
-            from pathlib import Path
+        from pathlib import Path
 
-            from core.infra.adapters import PersistentTraceStore
-            from core.normalization.event_store import FileEventStore
-            from core.semantic_layer.payload_store import FilePayloadStore
+        from core.normalization.event_store import FileEventStore
+        from core.semantic_layer.payload_store import FilePayloadStore
 
-            directory = Path(config.data_dir)
-            directory.mkdir(parents=True, exist_ok=True)
-            database_url = f"sqlite+aiosqlite:///{directory / 'audit.db'}"
-            return RuntimeComponents(
-                event_store=FileEventStore(directory / "events.db"),
-                payload_store=FilePayloadStore(directory),
-                trace_store=PersistentTraceStore(database_url),
-                audit=AuditTrail(database_url),
-                config=config,
-            )
+        directory = Path(config.data_dir) if config.data_dir else default_data_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        database_url = (
+            config.audit_database_url
+            if config.audit_database_url and ":memory:" not in config.audit_database_url
+            else f"sqlite+aiosqlite:///{(directory / 'audit.db').as_posix()}"
+        )
         return RuntimeComponents(
-            event_store=InMemoryEventStore(),
-            payload_store=InMemoryPayloadStore(),
-            trace_store=_in_memory_trace_store(),
-            audit=AuditTrail(config.audit_database_url),
+            event_store=FileEventStore(directory / "events.db"),
+            payload_store=FilePayloadStore(directory),
+            trace_store=PersistentTraceStore(database_url),
+            audit=AuditTrail(database_url),
             config=config,
         )
 
@@ -73,9 +69,3 @@ def build_runtime_components(config: RuntimeConfig | None = None) -> RuntimeComp
         audit=AuditTrail(config.audit_database_url),
         config=config,
     )
-
-
-def _in_memory_trace_store() -> TraceStore:
-    from core.governance.trace_feedback import InMemoryTraceStore
-
-    return InMemoryTraceStore()

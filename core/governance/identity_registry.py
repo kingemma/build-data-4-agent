@@ -11,18 +11,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from core.infra import env_keys
+from core.infra.paths import default_data_dir
 
 
 class IdentityRegistry:
     def __init__(self, path: str | Path | None = None) -> None:
         if path is None:
-            data_dir = os.getenv(env_keys.DATA_DIR)
-            path = (
-                Path(data_dir) / "revoked_tokens.json"
-                if data_dir
-                else Path(".runtime") / "revoked_tokens.json"
-            )
+            path = default_data_dir() / "identities.json"
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         if not self._path.exists():

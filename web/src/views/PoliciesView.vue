@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getPolicies, updatePolicies } from '../api/client'
+import {
+  getDataPolicies, getPolicies, updateDataPolicies, updatePolicies,
+  type ScopePolicy,
+} from '../api/client'
 
 interface PolicyRow {
   scope: string
@@ -13,6 +16,13 @@ const original = ref<Record<string, string[]>>({})
 const isLoading = ref(false)
 const isSaving = ref(false)
 const errorMessage = ref('')
+const activeTab = ref('views')
+const dataPolicyText = ref('{}')
+const dataPolicyOriginal = ref('{}')
+const dataLoading = ref(false)
+const dataSaving = ref(false)
+const dataError = ref('')
+const dataDirty = computed(() => dataPolicyText.value !== dataPolicyOriginal.value)
 
 function parseViews(text: string): string[] {
   return text
@@ -93,7 +103,49 @@ async function save(): Promise<void> {
   }
 }
 
-onMounted(load)
+async function loadDataPolicies(): Promise<void> {
+  dataLoading.value = true
+  try {
+    const document = await getDataPolicies()
+    const text = JSON.stringify(document.policies, null, 2)
+    dataPolicyText.value = text
+    dataPolicyOriginal.value = text
+    dataError.value = ''
+  } catch (error) {
+    dataError.value = error instanceof Error ? error.message : '加载数据策略失败'
+  } finally {
+    dataLoading.value = false
+  }
+}
+
+async function saveDataPolicies(): Promise<void> {
+  let policies: Record<string, ScopePolicy>
+  try {
+    policies = JSON.parse(dataPolicyText.value) as Record<string, ScopePolicy>
+  } catch {
+    ElMessage.warning('数据策略必须是合法 JSON')
+    return
+  }
+  if (typeof policies !== 'object' || policies === null || Array.isArray(policies)) {
+    ElMessage.warning('数据策略顶层必须是 scope → 策略的对象')
+    return
+  }
+  dataSaving.value = true
+  try {
+    await updateDataPolicies(policies)
+    await loadDataPolicies()
+    ElMessage.success('数据策略已保存并即时生效')
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存失败')
+  } finally {
+    dataSaving.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadDataPolicies()
+})
 </script>
 
 <template>
@@ -116,6 +168,8 @@ onMounted(load)
       </div>
     </header>
 
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="视图策略" name="views">
     <el-alert
       v-if="errorMessage"
       :title="errorMessage"
@@ -149,6 +203,42 @@ onMounted(load)
       <span v-if="!isDirty" class="hint">当前无未保存更改</span>
       <span v-else class="hint dirty">有未保存更改</span>
     </div>
+      </el-tab-pane>
+
+      <el-tab-pane label="运行时数据策略" name="data">
+        <p class="section-desc">
+          按 identity scope 配置行过滤（rows）与列拒绝/脱敏（columns），保存后运行时即时生效
+        </p>
+        <el-alert
+          v-if="dataError"
+          :title="dataError"
+          type="error"
+          show-icon
+          class="error-alert"
+        />
+        <div v-loading="dataLoading">
+          <el-input
+            v-model="dataPolicyText"
+            type="textarea"
+            :rows="16"
+            class="policy-editor"
+            spellcheck="false"
+          />
+        </div>
+        <div class="table-actions">
+          <el-button @click="loadDataPolicies">重新加载</el-button>
+          <el-button
+            type="primary"
+            :disabled="!dataDirty"
+            :loading="dataSaving"
+            @click="saveDataPolicies"
+          >
+            保存数据策略
+          </el-button>
+          <span class="hint">JSON 结构：scope → rows / columns（deny、mask）</span>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -166,4 +256,6 @@ p { margin: 6px 0 0; color: var(--uc-muted); font-size: 13px; }
 }
 .hint { color: var(--uc-muted); font-size: 12px; }
 .hint.dirty { color: var(--uc-amber); }
+.section-desc { margin: 0 0 14px; color: var(--uc-muted); font-size: 13px; }
+.policy-editor :deep(textarea) { font-family: var(--uc-mono); font-size: 12px; }
 </style>

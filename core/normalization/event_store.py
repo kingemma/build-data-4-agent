@@ -89,7 +89,7 @@ class InMemoryEventStore:
         return lowered_query in event.model_dump_json(ensure_ascii=False).lower()
 
 class FileEventStore:
-    """SQLite 文件型事件存储；PLATFORM_DATA_DIR 设置时用于开发态，重启不丢。"""
+    """SQLite 文件型事件存储；开发态默认持久化，重启不丢。"""
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
@@ -124,29 +124,39 @@ class FileEventStore:
     ) -> list[UnifiedEvent]:
         if not tenant:
             raise ValueError("tenant 不可为空")
-        with sqlite3.connect(self._path) as connection:
-            rows = connection.execute(
-                "SELECT document, event_time FROM events WHERE tenant = ? ORDER BY event_time DESC",
-                (tenant,),
-            ).fetchall()
-        lowered = query.strip().lower()
-        matches: list[UnifiedEvent] = []
-        for document, event_time in rows:
-            event = UnifiedEvent.model_validate_json(document)
-            if as_of is not None and event.event_time > as_of:
-                continue
-            if lowered and not InMemoryEventStore._matches(event, lowered):
-                continue
-            matches.append(event)
-        return matches[:limit]
+        tracer = trace.get_tracer("domain-data-platform.storage")
+        with tracer.start_as_current_span(
+            "storage.event_store.search",
+            attributes={"storage.tenant": tenant, "storage.query": query[:100]},
+        ):
+            with sqlite3.connect(self._path) as connection:
+                rows = connection.execute(
+                    "SELECT document, event_time FROM events WHERE tenant = ? ORDER BY event_time DESC",
+                    (tenant,),
+                ).fetchall()
+            lowered = query.strip().lower()
+            matches: list[UnifiedEvent] = []
+            for document, event_time in rows:
+                event = UnifiedEvent.model_validate_json(document)
+                if as_of is not None and event.event_time > as_of:
+                    continue
+                if lowered and not InMemoryEventStore._matches(event, lowered):
+                    continue
+                matches.append(event)
+            return matches[:limit]
 
     async def get_by_ids(self, *, tenant: str, event_ids: list[str]) -> list[UnifiedEvent]:
         if not tenant or not event_ids:
             return []
-        placeholders = ",".join("?" for _ in event_ids)
-        with sqlite3.connect(self._path) as connection:
-            rows = connection.execute(
-                f"SELECT document FROM events WHERE tenant = ? AND event_id IN ({placeholders})",
-                (tenant, *event_ids),
-            ).fetchall()
-        return [UnifiedEvent.model_validate_json(row[0]) for row in rows]
+        tracer = trace.get_tracer("domain-data-platform.storage")
+        with tracer.start_as_current_span(
+            "storage.event_store.get_by_ids",
+            attributes={"storage.tenant": tenant, "storage.event_count": len(event_ids)},
+        ):
+            placeholders = ",".join("?" for _ in event_ids)
+            with sqlite3.connect(self._path) as connection:
+                rows = connection.execute(
+                    f"SELECT document FROM events WHERE tenant = ? AND event_id IN ({placeholders})",
+                    (tenant, *event_ids),
+                ).fetchall()
+            return [UnifiedEvent.model_validate_json(row[0]) for row in rows]

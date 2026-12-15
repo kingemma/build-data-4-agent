@@ -40,6 +40,7 @@ from core.errors import (
 from core.governance.audit import AuditTrail
 from core.governance.evaluation_metrics import MetricsRegistry
 from core.governance.injection_guard import InjectionGuard
+from core.governance.payload_mask import mask_scope, masked_columns
 from core.governance.trace_feedback import (
     AgentTrace,
     AgentTraceV2,
@@ -236,7 +237,16 @@ class GatewayService:
             ) as span:
                 try:
                     self._permissions.authorize_identity(identity, tool_name)
-                    result, provenance_ids = await operation(identity)
+                    with mask_scope(identity):
+                        result, provenance_ids = await operation(identity)
+                        masked = masked_columns()
+                    for column in dict.fromkeys(masked):
+                        policy_decisions.append(
+                            PolicyDecision(
+                                kind="column", decision="mask", target=column,
+                                reason="列脱敏",
+                            )
+                        )
                     decision = "allow"
                     span.set_attribute("mcp.provenance_count", len(provenance_ids))
                     sanitized, injection_reasons = self._injection_guard.sanitize_json(result)
@@ -384,6 +394,34 @@ class GatewayService:
             policy_decisions.append(
                 PolicyDecision(kind="view", decision="deny", target=tool, reason=reason)
             )
+        result_summary: dict[str, Any] = {
+            "status": "ok" if decision == "allow" else "denied",
+            "fact_count": len(fact_ids),
+            "asset_count": len(asset_refs),
+            "column_count": len(column_ids),
+            "injection_detected": bool(injection_reasons),
+        }
+        if isinstance(result, dict):
+            for key in ("token_estimate", "total_steps", "step_count"):
+                if key in result:
+                    result_summary[key] = result[key]
+        if decision != "allow":
+            denied_reasons = [
+                item.reason for item in policy_decisions
+                if item.decision == "deny" and item.reason
+            ]
+            root_cause = reason or (denied_reasons[0] if denied_reasons else "denied")
+        elif injection_reasons:
+            root_cause = ";".join(injection_reasons)
+        else:
+            root_cause = ""
+        intent = (
+            params.get("query")
+            or params.get("fact_id")
+            or params.get("video_ref")
+            or params.get("trace_id")
+            or tool
+        )
         trace = AgentTraceV2(
             session_id=session_id,
             span_id=span_id,
@@ -400,6 +438,9 @@ class GatewayService:
             column_ids=column_ids,
             policy_decisions=list(policy_decisions),
             injection_reasons=list(injection_reasons),
+            plan={"intent": str(intent), "tool": tool, "params": params},
+            result=result_summary,
+            root_cause=root_cause,
         )
         try:
             await self._trace_feedback.record_v2(trace)
@@ -461,6 +502,7 @@ class GatewayService:
             ]
             filtered_urns: list[str] = []
             column_denied_urns: list[str] = []
+            asset_denied_urns: list[str] = []
 
             def view_filter(metric_urn: str) -> bool:
                 allowed = self._permissions.can_read_view(identity, metric_urn)
@@ -473,6 +515,16 @@ class GatewayService:
                 return allowed
 
             def fact_filter(metric_urn: str, mappings: list[Any]) -> bool:
+                for mapping in mappings:
+                    asset_ref = getattr(mapping, "asset_ref", None)
+                    if self._permissions.can_read_asset(identity, asset_ref):
+                        continue
+                    asset_denied_urns.append(metric_urn)
+                    self._record_policy_decision(
+                        kind="asset", decision="deny", target=asset_ref or metric_urn,
+                        reason="资产目录不可见",
+                    )
+                    return False
                 allowed = self._permissions.can_read_mappings(identity, mappings)
                 if not allowed:
                     column_denied_urns.append(metric_urn)
@@ -494,6 +546,14 @@ class GatewayService:
                     tool="search_context",
                     param_summary={"query": query[:200], "metric_urn": metric_urn},
                     decision="deny", reason=f"视图不可见: {metric_urn}",
+                    provenance_ids=[], duration_ms=0,
+                )
+            for metric_urn in dict.fromkeys(asset_denied_urns):
+                await self._write_audit(
+                    subject=identity.subject, tenant=identity.tenant,
+                    tool="search_context",
+                    param_summary={"query": query[:200], "metric_urn": metric_urn},
+                    decision="deny", reason="资产目录不可见",
                     provenance_ids=[], duration_ms=0,
                 )
             for metric_urn in dict.fromkeys(column_denied_urns):
@@ -683,7 +743,7 @@ class GatewayService:
         return [
             {
                 "record_id": record.record_id,
-                "text": record.text,
+                "text": self._masked_recall_text(identity, record.text),
                 "entity_type": record.entity_type,
                 "entity_id": record.entity_id,
                 "valid_from": record.valid_from.isoformat(),
@@ -692,6 +752,17 @@ class GatewayService:
             }
             for record in records
         ]
+
+    def _masked_recall_text(self, identity: Identity, text: str) -> str:
+        """bi-temporal 记忆中的原始 payload 文本召回前同样应用列 mask。"""
+        try:
+            payload = json.loads(text)
+        except (TypeError, ValueError):
+            return text
+        if not isinstance(payload, dict):
+            return text
+        masked = self._permissions.mask_for_identity(identity, payload)
+        return json.dumps(masked, ensure_ascii=False) if masked != payload else text
 
     async def describe_video(
         self,

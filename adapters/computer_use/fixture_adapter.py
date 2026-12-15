@@ -62,6 +62,7 @@ class TrajectoryFixtureAdapter:
         for index, event in enumerate(RAW_EVENTS):
             moment = START + timedelta(seconds=index)
             yield UnifiedEvent(
+                event_id=self._event_id(index),
                 source_id=SOURCE_ID,
                 source_type=self.source_type,
                 event_time=moment,
@@ -84,3 +85,8 @@ class TrajectoryFixtureAdapter:
     @staticmethod
     def _ref(index: int) -> str:
         return f"s3://demo-bucket/cua/{TRACE_ID}/events/{index:04d}.json"
+
+    @staticmethod
+    def _event_id(index: int) -> str:
+        """确定性事件 ID：重复引导同一夹具时幂等写入。"""
+        return f"01JQ2{0:018d}{index:03d}"

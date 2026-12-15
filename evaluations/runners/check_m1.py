@@ -26,6 +26,9 @@ def build_points() -> list[Point]:
 
 
 async def main() -> int:
+    from evaluations.runners._isolation import isolate_runtime
+
+    isolate_runtime("m1")
     results: list[tuple[str, bool, str]] = []
 
     def check(name: str, condition: bool, detail: str = "") -> None:

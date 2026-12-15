@@ -6,6 +6,8 @@
 
 **部分可运行**：开发/离线评测链路已完整跑通（`bash scripts/verify_offline.sh` 输出 `ALL OFFLINE CHECKS PASSED`，末行见 `scripts/verify_offline.sh:57`），生产形态仍不能宣称完成；卡点是评测指标未跨进程汇聚、组件二进制/工具链、干净机断网重建、Docker 本地镜像、浏览器 E2E 与外部许可核实（`docs/uncovered_risks.md:137-142`）。
 
+[更新: 2026-12-14] 上述卡点中「评测指标未跨进程汇聚」已由 `core/governance/metrics_store.py:113` 的持久化 store 解决；`docker compose --project-directory infra build web / admin-api` 两个镜像已真实构建成功，基础镜像改用 `docker.1ms.run`、Python 依赖走阿里云 PyPI 镜像；代码审计列出的 6 项运行时缺口与 Windows 下 `clone_third_party.sh` 失败也已修复（详见文末「已解决」）。剩余卡点：组件二进制/工具链、干净机断网重建、真实 OTel/Graphiti 联调、浏览器 E2E、外部许可核实。`bash scripts/verify_offline.sh` 复跑仍输出 `ALL OFFLINE CHECKS PASSED`（末行现为 `scripts/verify_offline.sh:58`，133 项 pytest）。
+
 ## 2. 目标与进度
 
 **本轮目标**：按 `docs/handoff-first.md:1-4` 产出可交接的现状说明；项目总目标见 `README.md:3-4`（把多源数据统一为可信上下文，经 MCP Context Gateway 供 Agent 消费），硬性约束见 `领域数据工程化平台.md:7-13`。
@@ -16,13 +18,14 @@
 - P0–P5 的 13 项纯代码风险已关闭：生产 OIDC fail-closed、身份来源、SSE 中间件、错误刷新/降级、OTLP、Graphiti 工厂、登录审计与锁定、前端时间轴与数据源管理、按需加载、注入防护与配置热重载（`docs/uncovered_risks.md:112-128`）。
 - 语义层与策略编辑闭环已落地：`SemanticsView.vue` 可编辑展示字段并查看血缘，`PoliciesView.vue` 可增删改策略；`PUT /api/v1/metrics` 与 `PATCH /api/v1/policies` 真实写回 YAML（`docs/uncovered_risks.md:130-135`；`core/admin_api/app.py:162-176`、`core/admin_api/app.py:200-212`）。
 - 本次执行 `bash scripts/verify_offline.sh` 通过：12 项 MANIFEST commit 校验、禁公网扫描、91 项 pytest、M0–M3 评测、前端离线构建全部通过（`scripts/verify_offline.sh:10-57`）。
+- [更新: 2026-12-14] 阶段 0–1 能力已落地并接线：跨进程指标持久化、策略接入运行时鉴权、开发态持久化 store、Admin 租户边界与身份管理、统一资产目录（`core/catalog/`）、列级血缘（`semantics/mappings.yaml` 的 `asset_ref`）、运行时行列策略与 OBO、Agentic Tracing v2、pnpm 11；随后按 12 能力域审计结论修复 6 项运行时缺口（资产目录 ACL、列 mask、OBO 签发、MCP 令牌撤销、前端接入阶段 1 接口、Docker 构建配置），并修复 `scripts/clone_third_party.sh` 的 Windows 长路径/非法路径问题。新增 8 项测试，现为 133 passed。
 
 **未完成（按优先级排序）**
 
-1. 评测指标跨进程未汇聚：运行器把观测写入各自 gateway 的 `MetricsRegistry`，Admin API 使用另一份 registry，fresh server 的 `GET /api/v1/evaluations` 五项 `value` 为 `null`、`observation_count` 为 0（`core/governance/evaluation_metrics.py:36-50`；`core/context_gateway/server.py:116`；`evaluations/runners/check_m3.py:86-94`；`core/admin_api/app.py:234-237`）。
+1. [更新: 2026-12-14 已解决，原始描述保留便于回溯，结论见文末「已解决」] 评测指标跨进程未汇聚：运行器把观测写入各自 gateway 的 `MetricsRegistry`，Admin API 使用另一份 registry，fresh server 的 `GET /api/v1/evaluations` 五项 `value` 为 `null`、`observation_count` 为 0（`core/governance/evaluation_metrics.py:36-50`；`core/context_gateway/server.py:116`；`evaluations/runners/check_m3.py:86-94`；`core/admin_api/app.py:234-237`）。
 2. 组件二进制/工具链阻塞：MANIFEST 中 VideoPipe / mcp-toolbox / airbyte / kafka / minio / qdrant / opentelemetry-collector 状态仍为 `cloned`，生产启动制品校验只允许 `installed_editable` / `built` / `checked_out`（`third_party/MANIFEST.yaml:52-128`；`core/infra/artifacts.py:26-49`；`docs/uncovered_risks.md:138`）。
 3. 干净机离线重建未验证：`vendor/wheels` 缺 `opencv-python-headless` wheel（`docs/uncovered_risks.md:139`）。
-4. Docker 基础镜像仍为远程镜像；真实 OTel Collector→后端链路与 Graphiti 服务未联调（`docs/uncovered_risks.md:140`；`infra/docker-compose.yml:20-27`）。
+4. Docker 基础镜像仍为远程镜像；真实 OTel Collector→后端链路与 Graphiti 服务未联调（`docs/uncovered_risks.md:140`；`infra/docker-compose.yml:20-27`）。[更新: 2026-12-14] 基础镜像已部分收口：`infra/Dockerfile.api:1` 与 `infra/Dockerfile.web:25` 改用 `docker.1ms.run`，`pip`/`uv` 走阿里云 PyPI 镜像，`Dockerfile.web` 已复制 `pnpm-workspace.yaml`，两个镜像 `docker compose build` 实测通过；`node:22-alpine` 与 `otel/opentelemetry-collector` 仍为远程镜像，OTel/Graphiti 联调仍未做。
 5. 浏览器端 E2E 未做；`README.md:89-101` 的“已知限制”部分已被 `docs/uncovered_risks.md:112-135` 取代，存在阅读歧义。
 6. PRD §12 R1–R6 外部许可/协议核实未完成（`领域数据工程化平台.md:675-688`；`docs/licenses.md:1-20`）。
 
@@ -45,16 +48,16 @@
 | `contracts/`（`docs/architecture.md:22`） | JSON Schema 与 MCP 工具白名单 | 已冻结；变更需契约版本与评测同步（`README.md:12-13`） |
 | `semantics/metrics.yaml:1-4`、`core/semantic_layer/repository.py:19,76-117` | 指标/实体/映射声明与受控编辑 | 口径字段禁止原地改；写 YAML 使用临时文件 + `os.replace` |
 | `core/semantic_layer/resolver.py:27-35` | 查询到指标 URN、受控聚合、血缘 | 关键词别名匹配，未接向量检索（`README.md:93`） |
-| `core/context_gateway/server.py:83-119` | gateway 装配、生产/开发运行时分支 | `server.py:116` 每次装配新建 `MetricsRegistry`，评测数据不跨进程 |
+| `core/context_gateway/server.py:83-119` | gateway 装配、生产/开发运行时分支 | `server.py:116` 每次装配新建 `MetricsRegistry`，评测数据不跨进程；[更新: 2026-12-14] 现由 `server.py:119` 的 `metrics_store_from_env()` 持久化汇聚，且 `server.py:100` 用 `PolicyAwarePayloadStore` 统一包装 payload store，新增存储实现必须让三类压缩器与 resolver 共用同一包装实例 |
 | `core/context_gateway/transport.py:31-86` | stdio/SSE 身份注入 | SSE 真实跨进程会话与恢复未验证（`docs/decisions/ADR-008-P3-mcp-transport.md:20-24`） |
-| `core/admin_api/app.py:63-242` | 16 个 `/api/v1` 端点、模块级 `app` | `app.py:242` 导入即创建 app；写接口必须隔离测试路径，避免污染仓库 YAML |
+| `core/admin_api/app.py:63-242` | 16 个 `/api/v1` 端点、模块级 `app` | `app.py:242` 导入即创建 app；写接口必须隔离测试路径，避免污染仓库 YAML；[更新: 2026-12-14] 现为 28 个端点（`app.py:36-472`）：新增 `POST /api/v1/auth/obo`、`PATCH /api/v1/assets/{full_name}/scopes` 等，鉴权依赖抽为 `_extract_token` / `_authorize_token`（`app.py:60-90`） |
 | `core/governance/policy_store.py:25-70` | 策略默认与原子写回 | 文件不存在时返回内存默认；首次 PATCH 才落盘（`policy_store.py:31-35`） |
-| `core/governance/evaluation_metrics.py:27-50` | 五项评测指标汇总 | 纯内存 registry，fresh server 指标为 `null`（第 2 节未完成项 1） |
+| `core/governance/evaluation_metrics.py:27-50` | 五项评测指标汇总 | 纯内存 registry，fresh server 指标为 `null`（第 2 节未完成项 1）；[更新: 2026-12-14] 该项已解决，观测改由 `core/governance/metrics_store.py:113` 按环境选择持久化后端 |
 | `core/identity.py:117-127,175-178,228-238,330-335` | 本地 JWT、用户库、OIDC、身份选择 | 生产密钥/用户库缺失即失败；只改变量名相关逻辑，不写真实值 |
 | `core/infra/config.py:20-94`、`core/infra/artifacts.py:16-49` | 生产配置校验与启动制品校验 | 缺配置/SDK/MANIFEST 状态非白名单直接拒绝启动 |
 | `web/src/api/client.ts:50-150` | 统一 API 层与 Bearer 注入 | 错误详情来自后端 `detail`；新增接口必须带 authHeaders |
-| `web/src/views/*.vue`、`web/src/router/index.ts:4-29` | 五个管理页 + 登录/回调 + 路由守卫 | 页面必须完整交互，不接受 demo/占位；登录态来自 `sessionStorage`（`web/src/auth.ts:37-43`） |
-| `scripts/verify_offline.sh:10-57`、`scripts/dev_up.sh:7-12` | 离线校验与本地全栈启动 | `verify_offline.sh:51-55` 在无 node 时走 `cmd.exe` 回退；`dev_up.sh` 本次未执行 |
+| `web/src/views/*.vue`、`web/src/router/index.ts:4-29` | 五个管理页 + 登录/回调 + 路由守卫 | 页面必须完整交互，不接受 demo/占位；登录态来自 `sessionStorage`（`web/src/auth.ts:37-43`）；[更新: 2026-12-14] 现为六个管理页（新增 `AssetsView.vue`），`web/src/api/client.ts:1-255` 已接入 assets / data-policies / traces-v2，`TracesView.vue` 消费 v2 |
+| `scripts/verify_offline.sh:10-57`、`scripts/dev_up.sh:7-12` | 离线校验与本地全栈启动 | `verify_offline.sh:51-55` 在无 node 时走 `cmd.exe` 回退；`dev_up.sh` 本次未执行；[更新: 2026-12-14] `scripts/clone_third_party.sh` 增加 Windows `core.longpaths` / `core.protectNTFS` 处理与残留仓库 RESTORE，改动该脚本前先读文末「已解决」小节 |
 | `third_party/MANIFEST.yaml:8-128` | 固定 commit、构建命令与状态 | `52-128` 多项仍为 `cloned`；禁止直接改 clone 源码（`docs/runbook.md:37-39`） |
 
 ## 5. 运行与验证
@@ -91,11 +94,12 @@ bash scripts/verify_offline.sh
 - `pnpm --dir web --offline build`：`vue-tsc --noEmit && vite build` 通过；产物 `index--EGltifl.js` 497.67 kB、`echarts-69QT1562.js` 456.25 kB，无 500 kB 告警。
 - `bash scripts/verify_offline.sh`：12 项 commit 校验 OK、禁公网扫描无输出、91 pytest 通过、M0–M3 全部 `[PASS]`、前端构建通过，最后输出 `ALL OFFLINE CHECKS PASSED`（`scripts/verify_offline.sh:10-57`）。
 - 校验后 `git status --short` 与校验前一致；`config/policies.yaml` 仍不存在（策略文件在首次 PATCH 时才创建，`core/governance/policy_store.py:31-35,72-77`）。
+- [更新: 2026-12-14] `.venv/Scripts/python.exe -m pytest -q`：`133 passed, 2 warnings`（新增 8 项覆盖资产 ACL、列 mask、OBO 签发、MCP 撤销）；`bash scripts/verify_offline.sh` 复跑输出 `ALL OFFLINE CHECKS PASSED`（12 项 MANIFEST commit 校验、禁公网扫描、133 pytest、M0–M3 全 `[PASS]`、`pnpm --dir web build` 含 `vue-tsc --noEmit`）；`docker compose --project-directory infra config -q` 及 `build web` / `build admin-api` 均成功；`bash scripts/clone_third_party.sh` 12 个组件 `7 OK + 5 CLONED`。
 
 **未验证**
 
 - 全新环境的 `uv sync` / `pnpm install --offline`；`bash scripts/build_third_party.sh`；`bash scripts/dev_up.sh`。
-- 浏览器 E2E、真实 MCP 客户端跨进程握手/会话恢复、生产环境变量 + 真实 Kafka/MinIO/Qdrant/Graphiti/OTel Collector 启动、断网命名空间全量重建（`docs/uncovered_risks.md:137-142`）。
+- 浏览器 E2E、真实 MCP 客户端跨进程握手/会话恢复、生产环境变量 + 真实 Kafka/MinIO/Qdrant/Graphiti/OTel Collector 启动、断网命名空间全量重建（`docs/uncovered_risks.md:137-142`）。[更新: 2026-12-14] 已补验：`docker compose build` 两个镜像、`scripts/clone_third_party.sh` 全量 clone、`bash scripts/verify_offline.sh`；`bash scripts/dev_up.sh`（含 `build_third_party.sh`）仍未执行。
 
 ## 6. 已知问题与坑
 
@@ -105,11 +109,10 @@ bash scripts/verify_offline.sh
 - **pytest 有 1 条既有 warning**：`PydanticDeprecatedSince20: Support for class-based config is deprecated`，位置 `third_party/graphiti/graphiti_core/driver/search_interface/search_interface.py:22`。规避方式：忽略；不得直接修改 clone 源码，补丁需放 `third_party/patches/`（`docs/runbook.md:37-39`）。
 - **生产缺配置/SDK 会直接失败**：报错原文 `生产环境缺少必需配置: ...`、`生产环境缺少本地组件 SDK: ...`（`core/infra/config.py:79-94`），以及 `生产启动制品校验失败: ...`（`core/infra/artifacts.py:46-49`）。触发条件：`PLATFORM_ENV=production` 且配置或 MANIFEST 状态不合规。规避方式：补齐配置/本地 SDK/构建产物，不要退回内存夹具。
 - **开发静态令牌不可用于生产**：`X-Auth-Token` 仅为本地兼容入口（`docs/runbook.md:107`）；生产必须 Bearer（`core/context_gateway/transport.py:41-47`）。
-- **评测看板在 fresh server 上显示空值**：`GET /api/v1/evaluations` 返回 `value: null`、`observation_count: 0`（`core/governance/evaluation_metrics.py:40-50`）。原因是运行器写入各自 gateway 的 registry（`evaluations/runners/check_m3.py:86-94`），Admin API 读另一份（`core/admin_api/app.py:234-237`）；当前无临时规避，只能在同一进程内先造观测。
 
 ## 7. 下一步行动
 
-1. **打通评测观测到 Admin API**：改 `core/governance/evaluation_metrics.py:27-50` 与 `core/context_gateway/server.py:116`，让 `core/admin_api/app.py:234-237` 读到持久化观测。可选项：A. 观测写入审计/独立表（推荐，跨进程可靠）；B. 启动时从评测结果文件导入（简单但依赖文件位置）。验收标准：新起 Admin API 后用 admin Bearer 调 `/api/v1/evaluations`，五项 `value` 均为 `[0,1]` 内数字且 `observation_count >= 5`，并补 pytest 覆盖。
+1. [更新: 2026-12-14 已完成，原始条目保留便于回溯，证据见文末「已解决」] **打通评测观测到 Admin API**：改 `core/governance/evaluation_metrics.py:27-50` 与 `core/context_gateway/server.py:116`，让 `core/admin_api/app.py:234-237` 读到持久化观测。可选项：A. 观测写入审计/独立表（推荐，跨进程可靠）；B. 启动时从评测结果文件导入（简单但依赖文件位置）。验收标准：新起 Admin API 后用 admin Bearer 调 `/api/v1/evaluations`，五项 `value` 均为 `[0,1]` 内数字且 `observation_count >= 5`，并补 pytest 覆盖。
 2. **补齐干净机离线依赖**：处理 `vendor/wheels` 缺 `opencv-python-headless` wheel（`docs/uncovered_risks.md:139`）。验收标准：在断网/新 venv 中完成依赖安装，并执行 `bash scripts/verify_offline.sh` 输出 `ALL OFFLINE CHECKS PASSED`。
 3. **产出本地组件制品并解除生产校验阻塞**：按 `third_party/MANIFEST.yaml:52-128` 的 `build` 命令执行 `scripts/build_third_party.sh:19-27`，把相关状态推进到 `built` / `installed_editable` / `checked_out`。验收标准：`core/infra/artifacts.py:16-49` 在 `PLATFORM_ENV=production` 下不再抛 `ComponentUnavailableError`，且 `bash scripts/dev_up.sh:7-12` 以 `--pull never` 启动成功。
 4. **补浏览器 E2E**：以 `web/src/router/index.ts:4-29` 的路由与 `web/src/auth.ts:45-80` 的登录为入口，覆盖五页、数据源 CRUD、指标编辑、策略保存。可选项：A. 用本地 OIDC stub + 密码登录做真实浏览器测试（推荐）；B. 只跑组件级测试（不足以验收）。验收标准：真实浏览器无 console error，关键写操作后刷新页面数据保持。
@@ -123,5 +126,15 @@ bash scripts/verify_offline.sh
 - **前端环境变量**：`web/src/auth.ts:5-10`：`VITE_OIDC_AUTHORITY`、`VITE_OIDC_CLIENT_ID`、`VITE_OIDC_AUDIENCE`、`VITE_OIDC_SCOPE`、`VITE_OIDC_REDIRECT_URI`、`VITE_OIDC_AUTHORIZE_URL`；另见 `docs/runbook.md:99-105`。
 - **本地用户库**：`config/users.json` 仅开发/评测使用，生产必须挂载外部用户库（`docs/runbook.md:78`；`docs/decisions/ADR-011-password-and-oidc-login.md:25`）。不要在本文件写入任何 token、密码或密钥值。
 - **外部依赖位置**：`third_party/MANIFEST.yaml:8-128`（本地 clone 与固定 commit）、`vendor/wheels`、`vendor/npm/.pnpm-store`（离线缓存）、`docs/licenses.md:1-20`（许可证汇总）。
-- **Git 基线**：当前分支 `main`，HEAD 与 `origin/main` 同为 `2a5ca94 Initial commit`；`git diff main...HEAD` 为空。工作区只有 `README.md` 被修改（`+100/-1`），其余 `adapters/`、`core/`、`docs/`、`web/` 等目录及根目录 `handoff.md` 均未跟踪。提交前先确认是否要把这些目录纳入版本控制。
+- **Git 基线**：当前分支 `main`，HEAD 与 `origin/main` 同为 `2a5ca94 Initial commit`；`git diff main...HEAD` 为空。工作区只有 `README.md` 被修改（`+100/-1`），其余 `adapters/`、`core/`、`docs/`、`web/` 等目录及根目录 `handoff.md` 均未跟踪。提交前先确认是否要把这些目录纳入版本控制。[更新: 2026-12-14] 该基线已过时：HEAD 与 `origin/main` 现为 `48125d9 feat: extend data governance control plane and upgrade pnpm 11`（`8a97c6a..48125d9 main -> main`）；本轮 6 项修复、clone 脚本修复与交接更新尚未提交，工作区有 16 个已修改文件与 6 个新文件（含 `core/governance/payload_mask.py`、`web/src/views/AssetsView.vue` 及 4 个新测试）。
 - **相关文档**：`README.md:1-101`、`领域数据工程化平台.md:1-720`、`docs/architecture.md:1-34`、`docs/runbook.md:1-136`、`docs/uncovered_risks.md:1-145`、`docs/decisions/ADR-001-M0-boundary.md` 至 `ADR-011-password-and-oidc-login.md`、`docs/licenses.md:1-20`、`docs/handoff-first.md:1-33`、`docs/handoff-update.md:1-4`。
+
+## 9. 已解决
+
+本节收录已从「已知问题与坑」迁出或本轮新解决项，保留原始报错/现象便于回溯。仍有效的问题见第 6 节。
+
+- [更新: 2026-12-14] **评测看板在 fresh server 上显示空值**（从第 6 节迁入）。原始现象：`GET /api/v1/evaluations` 返回 `value: null`、`observation_count: 0`（`core/governance/evaluation_metrics.py:40-50`）；原因是运行器写入各自 gateway 的 registry（`evaluations/runners/check_m3.py:86-94`），Admin API 读另一份（`core/admin_api/app.py:234-237`）；当时无临时规避，只能在同一进程内先造观测。解决：新增 `core/governance/metrics_store.py:113` 的 `metrics_store_from_env()`，由 `core/context_gateway/server.py:119` 注入 `MetricsRegistry`，观测跨进程持久化；对应第 7 节行动项 1 已完成，133 项 pytest 与 `verify_offline.sh` 全过。
+- [更新: 2026-12-14] **审计发现的 6 项运行时缺口**。原始结论（12 能力域审计）：资产目录 `effective_scopes()` 只被测试调用；`mask_payload()` 仅被单测直调、列 mask 是桩；OBO 无生产签发入口；`is_revoked()` 只在 Admin API 生效、MCP 路径未校验；`web/src` 无 `assets`/`data-policies`/`traces/v2` 调用；`infra/Dockerfile.api:1` 仍为 `FROM python:3.12-slim` 且 pip 未用阿里云镜像、`Dockerfile.web` 未复制 `pnpm-workspace.yaml`。解决依次为：`core/context_gateway/permissions.py` 的 `can_read_asset()` + `core/context_gateway/service.py` 的 `fact_filter` + `PATCH /api/v1/assets/{full_name}/scopes`（契约新增 `asset` 决策类型）；`core/governance/payload_mask.py` 包装 payload 读取边界并在 `_execute` 记录 `column/mask` 决策；`POST /api/v1/auth/obo`（scope 只允许收窄、禁止跨租户）；`PermissionGateway.resolve()` 校验撤销清单；`web/src/api/client.ts` 新增三组接口 + `AssetsView.vue` + `PoliciesView.vue` 数据策略标签页 + `TracesView.vue` 切 v2；`infra/Dockerfile.api` 改 `docker.1ms.run/library/python:3.12-slim` 与阿里云 PyPI 镜像、`infra/Dockerfile.web` 复制 `pnpm-workspace.yaml`。新增 8 项 TDD 测试，两个镜像 `docker compose build` 实测通过。
+- [更新: 2026-12-14] **Windows 执行 `bash scripts/clone_third_party.sh` 失败**。原始报错：`error: unable to create file ...: Filename too long`、`warning: Clone succeeded, but checkout failed.`、`subprocess.CalledProcessError: Command '['git', '-c', 'http.sslBackend=openssl', 'clone', '--filter=blob:none', 'https://github.com/airbytehq/airbyte.git', 'third_party/airbyte']' returned non-zero exit status 128.`；恢复时还出现 `error: The following untracked working tree files would be overwritten by checkout:` 与 `error: invalid path 'airbyte-integrations/connectors/source-facebook-pages/file::memory:?cache=shared'`。根因：`core.longpaths` 未启用（MAX_PATH=260）；残留仓库 HEAD 为默认分支 `f79c8748`、索引为空，原脚本遇 HEAD 不匹配直接 `SystemExit`；固定 commit `dc9e18d6` 树中含 NTFS 非法字符 `:`/`?` 的路径，`core.longpaths` 与 sparse-checkout 均无法绕过。解决：`scripts/clone_third_party.sh` 所有 git 命令带 `-c core.longpaths=true` 并局部持久化，clone 改 `--no-checkout` 后统一检出固定 commit，残留仓库走 `RESTORE`（`checkout -f`），Windows 下扫描目标树非法路径并临时 `-c core.protectNTFS=false`、容许该单文件创建失败但核对/兜底 HEAD。结果：12 个组件 `7 OK + 5 CLONED`，`airbyte` HEAD 为 `dc9e18d6`、19511 个文件落盘，仅 1 个非法文件名缺失（`git status` 显示 `D`）——这是 Windows 固有限制，不影响 commit 登记与离线校验；若需在 Windows 完整构建该仓库，应改用 WSL/Linux 检出。
+- [更新: 2026-12-14] **`verify_offline.sh` 第 3 步 pytest 失败**。原始报错：`FAILED tests/test_audit.py::test_graphiti_factory_builds_client - openai.OpenAIError: Missing credentials. Please pass an 'api_key' ... or set the 'OPENAI_API_KEY' or 'OPENAI_ADMIN_KEY' environment variable.`（`1 failed, 132 passed`）。根因：`Graphiti(uri=...)` 构造时初始化 LLM client 并读取凭据，而该用例只验证工厂装配，却依赖外部环境注入 `OPENAI_API_KEY=sk-dummy`。解决：`tests/test_audit.py:55` 用 `monkeypatch.setenv("OPENAI_API_KEY", "sk-test-only")` 做测试隔离；随后 `bash scripts/verify_offline.sh` 完整输出 `ALL OFFLINE CHECKS PASSED`。
+- [更新: 2026-12-15] **阶段 0/1 聚合批次补齐**：(1) 开发态默认运行时不再退回内存：`core/infra/factory.py` 在未显式设置 `data_dir` 时使用 `core/infra/paths.py` 的 `.runtime/data`，事件/payload/轨迹/审计/资产目录/数据源/解析血缘统一文件持久化；`core/admin_api/app.py` 与 `core/context_gateway/permissions.py` 的目录路径统一走 `default_data_dir()`。(2) 删除 `PolicyStore.DEFAULT_POLICIES` 硬编码，新增版本化 `config/policies.yaml`，文件缺失 fail-closed。(3) Admin `/api/v1/sources` 从内存数组改为 `core/catalog/source_store.py` 的 `SourceStore` 持久化（原子写入、tenant 隔离、校验 type/health）。(4) `PermissionGateway.can_read_asset` 改为未登记资产默认拒绝，`bootstrap_gateway` 按夹具 tenant 登记语义映射资产；`DataPolicy` 增加 `deny_tags`/`require_tags` 资产标签 ABAC 并在 `can_read_asset` 强制校验。(5) `SemanticResolver` 的 `_index` 内存字典替换为 `core/semantic_layer/lineage_store.py` 的 SQLite `ResolvedFactStore`，重启后 `get_fact`/`explain_provenance` 仍能还原映射血缘。(6) `AgentTraceV2` + 契约 schema 增加 `plan`/`result`/`root_cause`，网关记录意图/结果摘要/拒绝根因，前端 `TracesView` 展示。(7) `FileEventStore` 补 OTel `storage.event_store.search`/`get_by_ids` span；视频/CUA 夹具改用确定性 ULID，评测执行器通过 `evaluations/runners/_isolation.py` 使用独立临时数据目录，重复运行幂等。验证：`.venv/Scripts/python.exe -m pytest -q` → `141 passed, 2 warnings`；M0–M3 执行器全部 `[PASS]`；`pnpm --dir web build` 通过；新增 `tests/test_phase0_phase1_governance.py` 8 项测试，并按新契约更新 `test_runtime_config.py`/`test_data_policy.py`。阶段 2–7 的业务功能（本体编译、混合检索、质量引擎、数据管线、多 Agent、BI 问数）仍未实现，后续按审计清单逐项补齐。

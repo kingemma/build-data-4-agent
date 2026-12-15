@@ -21,6 +21,7 @@ async function onLogout(): Promise<void> {
         <el-menu-item index="/sources">数据源管理</el-menu-item>
         <el-menu-item index="/semantics">语义层编辑</el-menu-item>
         <el-menu-item index="/policies">权限策略</el-menu-item>
+        <el-menu-item index="/assets">资产目录</el-menu-item>
         <el-menu-item index="/traces">审计与轨迹</el-menu-item>
       </el-menu>
     </el-aside>

@@ -7,6 +7,7 @@ const OidcCallbackView = () => import('../views/OidcCallbackView.vue')
 const SourcesView = () => import('../views/SourcesView.vue')
 const SemanticsView = () => import('../views/SemanticsView.vue')
 const PoliciesView = () => import('../views/PoliciesView.vue')
+const AssetsView = () => import('../views/AssetsView.vue')
 const TracesView = () => import('../views/TracesView.vue')
 
 const router = createRouter({
@@ -18,6 +19,7 @@ const router = createRouter({
     { path: '/sources', component: SourcesView },
     { path: '/semantics', component: SemanticsView },
     { path: '/policies', component: PoliciesView },
+    { path: '/assets', component: AssetsView },
     { path: '/traces', component: TracesView },
   ],
 })

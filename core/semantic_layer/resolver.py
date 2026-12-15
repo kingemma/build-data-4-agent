@@ -8,7 +8,13 @@ from typing import Any
 
 from opentelemetry import trace
 
+from core.infra.paths import default_data_dir
 from core.models import Fact, UnifiedEvent, new_ulid
+from core.semantic_layer.lineage_store import (
+    ResolvedFactStore,
+    deserialize_resolved,
+    serialize_resolved,
+)
 from core.semantic_layer.models import FieldMapping, MetricDefinition
 from core.semantic_layer.payload_store import PayloadStore
 from core.semantic_layer.repository import SemanticRepository
@@ -25,10 +31,17 @@ class ResolvedFact:
 
 
 class SemanticResolver:
-    def __init__(self, repository: SemanticRepository, payload_store: PayloadStore) -> None:
+    def __init__(
+        self,
+        repository: SemanticRepository,
+        payload_store: PayloadStore,
+        lineage_store: ResolvedFactStore | None = None,
+    ) -> None:
         self._repository = repository
         self._payload_store = payload_store
-        self._index: dict[str, ResolvedFact] = {}
+        self._lineage = lineage_store or ResolvedFactStore(
+            default_data_dir() / "resolver_lineage.db"
+        )
 
     @property
     def repository(self) -> SemanticRepository:
@@ -38,8 +51,14 @@ class SemanticResolver:
     def payload_store(self) -> PayloadStore:
         return self._payload_store
 
+    def _remember(self, item: ResolvedFact) -> None:
+        self._lineage.save(item.fact.fact_id, serialize_resolved(item))
+
     def get(self, fact_id: str) -> ResolvedFact | None:
-        return self._index.get(fact_id)
+        document = self._lineage.load_document(fact_id)
+        if document is None:
+            return None
+        return deserialize_resolved(document)
 
     async def resolve(
         self, events: list[UnifiedEvent], query_intent: str, as_of: datetime
@@ -75,7 +94,7 @@ class SemanticResolver:
                 confidence=metric.confidence,
             )
             item = ResolvedFact(fact=fact, events=[event], mappings=[], metric=metric)
-            self._index[fact.fact_id] = item
+            self._remember(item)
             resolved.append(item)
         return resolved
 
@@ -120,7 +139,7 @@ class SemanticResolver:
             confidence=min([metric.confidence, *[m.confidence for m in mappings]]),
         )
         item = ResolvedFact(fact=fact, events=group, mappings=mappings, metric=metric)
-        self._index[fact.fact_id] = item
+        self._remember(item)
         return [item]
 
     @staticmethod

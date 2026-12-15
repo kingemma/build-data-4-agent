@@ -26,7 +26,7 @@ class AgentTrace(BaseModel):
 
 
 class PolicyDecision(BaseModel):
-    kind: Literal["view", "row", "column", "injection"]
+    kind: Literal["view", "row", "column", "asset", "injection"]
     decision: Literal["allow", "deny", "mask"]
     target: str
     reason: str = ""
@@ -53,6 +53,9 @@ class AgentTraceV2(BaseModel):
     followup_behavior: str = ""
     outcome_score: float | None = Field(default=None, ge=0, le=1)
     injection_reasons: list[str] = Field(default_factory=list)
+    plan: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    root_cause: str = ""
 
 
 class TraceStore(Protocol):

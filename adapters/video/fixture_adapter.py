@@ -49,6 +49,7 @@ class VideoFixtureAdapter:
             moment = START + timedelta(seconds=index * 30)
             ref = self._ref(index)
             yield UnifiedEvent(
+                event_id=self._event_id(index),
                 source_id=SOURCE_ID,
                 source_type=self.source_type,
                 event_time=moment,
@@ -71,3 +72,8 @@ class VideoFixtureAdapter:
     @staticmethod
     def _ref(index: int) -> str:
         return f"s3://demo-bucket/video/{VIDEO_REF}/frames/{index:04d}.jpg"
+
+    @staticmethod
+    def _event_id(index: int) -> str:
+        """确定性事件 ID：重复引导同一夹具时幂等写入。"""
+        return f"01JQ1{0:018d}{index:03d}"

@@ -10,6 +10,9 @@ from core.errors import PermissionDeniedError, PlatformError
 
 
 async def main() -> int:
+    from evaluations.runners._isolation import isolate_runtime
+
+    isolate_runtime("m0")
     gateway = await bootstrap_gateway()
     service = gateway.service
     results: list[tuple[str, bool, str]] = []

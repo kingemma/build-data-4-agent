@@ -11,6 +11,9 @@ from core.context_gateway import bootstrap_gateway
 
 
 async def main() -> int:
+    from evaluations.runners._isolation import isolate_runtime
+
+    isolate_runtime("m2")
     results: list[tuple[str, bool, str]] = []
 
     def check(name: str, condition: bool, detail: str = "") -> None:

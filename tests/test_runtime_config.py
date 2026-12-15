@@ -1,13 +1,15 @@
-"""运行时配置：开发使用内存，生产缺配置/组件时 fail-closed。"""
+"""运行时配置：开发默认持久化，生产缺配置/组件时 fail-closed。"""
 
 from __future__ import annotations
 
 import pytest
 
 from core.errors import ComponentUnavailableError
+from core.infra.adapters import PersistentTraceStore
 from core.infra.config import ConfigReloader, RuntimeConfig, runtime_fingerprint
 from core.infra.factory import build_runtime_components
-from core.normalization.event_store import InMemoryEventStore
+from core.normalization.event_store import FileEventStore
+from core.semantic_layer.payload_store import FilePayloadStore
 
 
 def test_reload_reports_runtime_rebuild_fields(monkeypatch: pytest.MonkeyPatch):
@@ -37,10 +39,12 @@ def test_production_reload_fails_closed(monkeypatch: pytest.MonkeyPatch):
         ConfigReloader(RuntimeConfig(environment="development")).reload()
 
 
-def test_development_runtime_uses_memory(monkeypatch: pytest.MonkeyPatch):
+def test_development_runtime_uses_persistent_stores(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("PLATFORM_ENV", raising=False)
     runtime = build_runtime_components(RuntimeConfig.from_env())
-    assert isinstance(runtime.event_store, InMemoryEventStore)
+    assert isinstance(runtime.event_store, FileEventStore)
+    assert isinstance(runtime.payload_store, FilePayloadStore)
+    assert isinstance(runtime.trace_store, PersistentTraceStore)
     assert not runtime.config.is_production
 
 

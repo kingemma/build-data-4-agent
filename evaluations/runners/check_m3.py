@@ -17,6 +17,9 @@ from core.temporal_memory import InMemoryTemporalMemory
 
 
 async def main() -> int:
+    from evaluations.runners._isolation import isolate_runtime
+
+    isolate_runtime("m3")
     results: list[tuple[str, bool, str]] = []
 
     def check(name: str, condition: bool, detail: str = "") -> None:

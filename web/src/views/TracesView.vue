@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getJson, type TraceRow } from '../api/client'
+import { getTracesV2, type TraceV2Row } from '../api/client'
 
-const traces = ref<TraceRow[]>([])
+const traces = ref<TraceV2Row[]>([])
 const isLoading = ref(false)
 const errorMessage = ref('')
 const toolFilter = ref('')
-const detail = ref<TraceRow | null>(null)
+const detail = ref<TraceV2Row | null>(null)
 
 const tools = computed(() => Array.from(new Set(traces.value.map((trace) => trace.tool))))
 const filtered = computed(() =>
@@ -15,7 +15,7 @@ const filtered = computed(() =>
     : traces.value,
 )
 const groups = computed(() => {
-  const map = new Map<string, TraceRow[]>()
+  const map = new Map<string, TraceV2Row[]>()
   for (const trace of filtered.value) {
     const day = trace.occurred_at.slice(0, 10)
     const bucket = map.get(day) ?? []
@@ -31,7 +31,7 @@ const groups = computed(() => {
 async function load(): Promise<void> {
   isLoading.value = true
   try {
-    traces.value = await getJson<TraceRow[]>('/traces')
+    traces.value = await getTracesV2()
     errorMessage.value = ''
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '加载失败'
@@ -52,7 +52,7 @@ onMounted(load)
     <header class="page-head">
       <div>
         <h1>审计与轨迹</h1>
-        <p>按时间轴查看 Agent 调用、事实引用与注入检测结果</p>
+        <p>Tracing v2：会话步骤、有效 scope、资产血缘与策略决策</p>
       </div>
       <div class="actions">
         <el-select v-model="toolFilter" clearable placeholder="全部工具" class="filter">
@@ -86,9 +86,10 @@ onMounted(load)
                 </el-tag>
               </div>
               <div class="card-body">
-                <span>事实引用 {{ trace.fact_ids.length }}</span>
-                <span>评分 {{ trace.outcome_score ?? '—' }}</span>
-                <span class="followup">{{ trace.followup_behavior || '无后续行为' }}</span>
+                <span>步骤 {{ trace.step_index }}</span>
+                <span>资产 {{ trace.asset_refs.length }}</span>
+                <span>策略决策 {{ trace.policy_decisions.length }}</span>
+                <span class="followup">{{ trace.obo_subject ? 'OBO ' + trace.obo_subject : '无代理' }}</span>
               </div>
               <el-button link type="primary" class="detail-btn" @click="detail = trace">
                 查看详情 →
@@ -100,7 +101,7 @@ onMounted(load)
       <el-empty v-if="!isLoading && !groups.length" description="暂无轨迹数据" />
     </div>
 
-    <el-drawer v-model="detail" title="轨迹详情" size="480px">
+    <el-drawer v-model="detail" title="轨迹详情 (v2)" size="480px">
       <template v-if="detail">
         <dl class="detail-list">
           <div><dt>Trace ID</dt><dd class="mono">{{ detail.trace_id }}</dd></div>
@@ -108,13 +109,22 @@ onMounted(load)
           <div><dt>身份</dt><dd>{{ detail.subject }}</dd></div>
           <div><dt>租户</dt><dd>{{ detail.tenant }}</dd></div>
           <div><dt>工具</dt><dd class="mono">{{ detail.tool }}</dd></div>
+          <div><dt>会话 / 步骤</dt><dd class="mono">{{ detail.session_id }} / {{ detail.step_index }}</dd></div>
+          <div><dt>有效 scope</dt><dd>{{ detail.effective_scopes.join(', ') || '—' }}</dd></div>
+          <div><dt>OBO 代理人</dt><dd>{{ detail.obo_subject || '—' }}</dd></div>
           <div><dt>后续行为</dt><dd>{{ detail.followup_behavior || '—' }}</dd></div>
           <div><dt>评分</dt><dd>{{ detail.outcome_score ?? '—' }}</dd></div>
+          <div><dt>根因</dt><dd>{{ detail.root_cause || '—' }}</dd></div>
         </dl>
+        <p class="label">计划 / 结果</p>
+        <pre class="json">plan: {{ JSON.stringify(detail.plan, null, 2) }}
+result: {{ JSON.stringify(detail.result, null, 2) }}</pre>
         <p class="label">参数</p>
         <pre class="json">{{ JSON.stringify(detail.params, null, 2) }}</pre>
-        <p class="label">事实引用</p>
-        <pre class="json">{{ detail.fact_ids.join('\n') || '—' }}</pre>
+        <p class="label">事实引用 / 资产 / 列血缘</p>
+        <pre class="json">{{ [...detail.fact_ids, ...detail.asset_refs, ...detail.column_ids].join('\n') || '—' }}</pre>
+        <p class="label">策略决策</p>
+        <pre class="json">{{ JSON.stringify(detail.policy_decisions, null, 2) }}</pre>
         <p v-if="detail.injection_reasons.length" class="label">注入告警</p>
         <pre v-if="detail.injection_reasons.length" class="json">
 {{ detail.injection_reasons.join('\n') }}</pre>

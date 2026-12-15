@@ -10,7 +10,7 @@
     "parent_span_id", "step_index", "subject", "tenant", "tool",
     "effective_scopes", "obo_subject", "params", "fact_ids", "asset_refs",
     "column_ids", "policy_decisions", "followup_behavior", "outcome_score",
-    "injection_reasons"
+    "injection_reasons", "plan", "result", "root_cause"
   ],
   "properties": {
     "trace_id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
@@ -36,7 +36,7 @@
         "additionalProperties": false,
         "required": ["kind", "decision", "target", "reason"],
         "properties": {
-          "kind": { "enum": ["view", "row", "column", "injection"] },
+          "kind": { "enum": ["view", "row", "column", "asset", "injection"] },
           "decision": { "enum": ["allow", "deny", "mask"] },
           "target": { "type": "string" },
           "reason": { "type": "string" }
@@ -45,6 +45,9 @@
     },
     "followup_behavior": { "type": "string" },
     "outcome_score": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
-    "injection_reasons": { "type": "array", "items": { "type": "string" } }
+    "injection_reasons": { "type": "array", "items": { "type": "string" } },
+    "plan": { "type": "object" },
+    "result": { "type": "object" },
+    "root_cause": { "type": "string" }
   }
 }

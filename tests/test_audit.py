@@ -51,7 +51,9 @@ def test_graphiti_factory_fails_closed_without_uri():
         raise AssertionError("缺少 URI 时必须 fail-closed")
 
 
-def test_graphiti_factory_builds_client():
+def test_graphiti_factory_builds_client(monkeypatch):
+    # Graphiti 构造时会初始化 LLM client 并读取凭据；本用例只验证工厂装配。
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-only")
     memory = build_graphiti_memory("bolt://127.0.0.1:7687")
     assert memory._client is not None
 
