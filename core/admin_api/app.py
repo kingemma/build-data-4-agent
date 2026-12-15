@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -176,6 +177,8 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
             "tags": list(asset.tags),
             "scopes": list(asset.scopes),
             "source_ref": asset.source_ref,
+            "mirror_status": asset.mirror_status,
+            "mirrored_at": asset.mirrored_at.isoformat() if asset.mirrored_at else None,
         }
 
     @app.post("/api/v1/assets", status_code=201)
@@ -196,12 +199,35 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if asset_catalog.get(asset.full_name, tenant=tenant) is not None:
             raise HTTPException(status_code=409, detail="资产已存在")
-        asset_catalog.register(asset, tenant=tenant)
-        return asset_response(asset)
+        registered = asset_catalog.register(asset, tenant=tenant)
+        return asset_response(registered)
 
     @app.get("/api/v1/assets")
     async def list_assets(tenant: str = Depends(require("admin:read"))):
         return [asset_response(asset) for asset in asset_catalog.list(tenant=tenant)]
+
+    @app.get("/api/v1/asset-namespaces/scopes")
+    async def list_asset_namespace_scopes(tenant: str = Depends(require("admin:read"))):
+        return [
+            {"namespace": namespace, "scopes": scopes}
+            for namespace, scopes in asset_catalog.list_scopes(tenant=tenant).items()
+        ]
+
+    @app.put("/api/v1/asset-namespaces/scopes/{namespace}")
+    async def update_asset_namespace_scopes(
+        namespace: str,
+        payload: dict[str, Any],
+        tenant: str = Depends(require("admin:write")),
+    ):
+        scopes = payload.get("scopes")
+        if not isinstance(scopes, list) or any(not isinstance(item, str) for item in scopes):
+            raise HTTPException(status_code=400, detail="scopes 必须是字符串数组")
+        try:
+            asset_catalog.set_scopes(namespace, tenant=tenant, scopes=scopes)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        clean = [item.strip() for item in scopes if item.strip()]
+        return {"namespace": namespace, "scopes": clean}
 
     @app.get("/api/v1/assets/{full_name}")
     async def get_asset(
@@ -236,6 +262,33 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
 
     def source_response(record: Any) -> dict[str, Any]:
         return record.model_dump(mode="json")
+
+    @app.post("/api/v1/assets/{full_name}/sync")
+    async def sync_external_asset(
+        full_name: str, tenant: str = Depends(require("admin:write"))
+    ):
+        """external 资产免 ETL 镜像同步：校验镜像源已登记且健康后更新镜像状态。"""
+        asset = asset_catalog.get(full_name, tenant=tenant)
+        if asset is None:
+            raise HTTPException(status_code=404, detail="资产不存在")
+        if asset.kind != "external":
+            raise HTTPException(status_code=400, detail="仅 external 资产支持镜像同步")
+        source = source_store.get(asset.source_ref, tenant=tenant)
+        if source is None:
+            asset_catalog.set_mirror(full_name, tenant=tenant, status="failed")
+            raise HTTPException(status_code=409, detail="镜像源未在数据源注册表登记")
+        if source.health == "down":
+            asset_catalog.set_mirror(full_name, tenant=tenant, status="failed")
+            raise HTTPException(status_code=409, detail="镜像源健康状态为 down")
+        updated = asset_catalog.set_mirror(
+            full_name,
+            tenant=tenant,
+            status="mirrored",
+            mirrored_at=datetime.now(timezone.utc),
+        )
+        if updated is None:
+            raise HTTPException(status_code=400, detail="资产不是 external 类型")
+        return asset_response(updated)
 
     @app.get("/api/v1/sources")
     async def list_sources(tenant: str = Depends(require("admin:read"))):
@@ -384,7 +437,10 @@ def create_admin_app(gateway: ContextGateway | None = None) -> FastAPI:
     @app.get("/api/v1/data-policies")
     async def list_data_policies(tenant: str = Depends(require("admin:read"))):
         _ = tenant
-        return data_policy_document()
+        try:
+            return data_policy_document()
+        except ContractViolationError as exc:
+            raise HTTPException(status_code=400, detail=exc.message) from exc
 
     @app.patch("/api/v1/data-policies")
     async def patch_data_policies(

@@ -66,6 +66,12 @@ def _isolated_client(gateway, tmp_path: Path, monkeypatch) -> TestClient:
     policy_path = tmp_path / "config" / "policies.yaml"
     monkeypatch.setattr(admin_app_module, "PolicyStore", lambda: PolicyStore(policy_path))
     data_policy_path = tmp_path / "config" / "data_policies.yaml"
+    data_policy_path.parent.mkdir(parents=True, exist_ok=True)
+    if not data_policy_path.exists():
+        data_policy_path.write_text(
+            yaml.safe_dump({"version": "1.0.0", "policies": {}}, allow_unicode=True),
+            encoding="utf-8",
+        )
     real_data_policy_store = DataPolicyStore
     monkeypatch.setattr(
         admin_app_module,

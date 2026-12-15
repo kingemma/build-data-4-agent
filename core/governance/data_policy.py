@@ -9,6 +9,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.errors import ContractViolationError
+
 DATA_POLICIES_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "data_policies.yaml"
 
 
@@ -43,14 +45,14 @@ class DataPolicyDocument(BaseModel):
 
 
 class DataPolicyStore:
-    """文件型数据策略；不存在时返回空策略，首次写入才落盘并原子替换。"""
+    """文件型数据策略；缺失即 fail-closed，写入原子替换。"""
 
     def __init__(self, path: str | Path = DATA_POLICIES_PATH) -> None:
         self._path = Path(path)
 
     def load(self) -> dict[str, ScopePolicy]:
         if not self._path.exists():
-            return {}
+            raise ContractViolationError(f"数据策略文件不存在: {self._path}")
         with self._path.open(encoding="utf-8") as handle:
             document = yaml.safe_load(handle)
         return DataPolicyDocument.model_validate(document).policies

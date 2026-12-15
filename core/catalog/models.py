@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -50,6 +52,8 @@ class AssetRecord(StrictModel):
     tags: list[str] = Field(default_factory=list)
     scopes: list[str] = Field(default_factory=list)
     source_ref: str = ""
+    mirror_status: Literal["", "pending", "mirrored", "failed"] = ""
+    mirrored_at: datetime | None = None
 
     @model_validator(mode="after")
     def external_requires_source(self) -> "AssetRecord":

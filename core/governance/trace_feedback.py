@@ -151,6 +151,7 @@ class TraceFeedbackLoop:
                 tenant=trace.tenant,
                 text=(
                     f"v2 {trace.subject} 调用 {trace.tool} 查询 {query}；"
+                    f"计划={trace.plan}；结果={trace.result}；根因={trace.root_cause}；"
                     f"列血缘={','.join(trace.column_ids)}；策略={decisions}；"
                     f"评价={trace.outcome_score}"
                 ),

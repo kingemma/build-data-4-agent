@@ -195,9 +195,18 @@ onMounted(load)
           <p class="drawer-subtitle mono">{{ lineage.metric_urn }}</p>
           <el-table :data="lineage.mappings" border size="small">
             <el-table-column prop="source_schema" label="来源 Schema" min-width="140" />
-            <el-table-column prop="source_field" label="字段" min-width="140" />
-            <el-table-column prop="transform" label="转换" width="100" />
-            <el-table-column prop="valid_from" label="生效时间" min-width="180" />
+            <el-table-column prop="source_field" label="字段" min-width="120" />
+            <el-table-column label="资产 / 列血缘" min-width="220">
+              <template #default="{ row }">
+                <template v-if="row.asset_ref">
+                  <div class="mono">{{ row.asset_ref }}</div>
+                  <div class="mono lineage-column">{{ row.asset_ref }}.{{ row.source_field }}</div>
+                </template>
+                <span v-else class="hint">未登记资产</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="transform" label="转换" width="90" />
+            <el-table-column prop="valid_from" label="生效时间" min-width="170" />
           </el-table>
           <el-empty
             v-if="!lineage.mappings.length"
@@ -222,4 +231,6 @@ p { margin: 6px 0 0; color: var(--uc-muted); font-size: 13px; }
 .mono { font-family: var(--uc-mono); font-size: 12px; }
 .caliber { color: var(--uc-muted); }
 .drawer-subtitle { margin: 0 0 12px; color: var(--uc-muted); }
+.lineage-column { color: var(--uc-muted); }
+.hint { color: var(--uc-muted); font-size: 12px; }
 </style>

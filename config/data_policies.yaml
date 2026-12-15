@@ -1,0 +1,8 @@
+version: "1.0.0"
+policies:
+  ops:read:
+    deny_tags: [pii]
+  sales:read:
+    columns:
+      analytics.sales.orders:
+        mask: [customer_email]

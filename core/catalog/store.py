@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.catalog.models import AssetRecord, Namespace
+from core.catalog.models import AssetKind, AssetRecord, Namespace
 
 
 class AssetCatalog:
@@ -38,6 +39,12 @@ class AssetCatalog:
     def register(self, asset: AssetRecord, *, tenant: str) -> AssetRecord:
         document = self._read()
         key = self._key(tenant, asset.full_name)
+        if (
+            asset.kind == AssetKind.EXTERNAL
+            and not asset.mirror_status
+            and not asset.mirrored_at
+        ):
+            asset = asset.model_copy(update={"mirror_status": "pending"})
         document["assets"][key] = asset.model_dump(mode="json")
         self._write(document)
         return asset
@@ -91,3 +98,36 @@ class AssetCatalog:
             if scopes:
                 return set(scopes)
         return set()
+
+    def list_scopes(self, *, tenant: str) -> dict[str, list[str]]:
+        """返回租户已配置的命名空间级 scope 映射：namespace → scopes。"""
+        document = self._read()
+        prefix = f"{tenant}::"
+        return {
+            key[len(prefix):]: list(scopes)
+            for key, scopes in sorted(document["scopes"].items())
+            if key.startswith(prefix)
+        }
+
+    def set_mirror(
+        self,
+        full_name: str,
+        *,
+        tenant: str,
+        status: str,
+        mirrored_at: datetime | None = None,
+    ) -> AssetRecord | None:
+        """更新 external 资产的镜像状态；非 external 或资产不存在返回 None。"""
+        document = self._read()
+        key = self._key(tenant, full_name)
+        raw = document["assets"].get(key)
+        if raw is None:
+            return None
+        if raw.get("kind") != AssetKind.EXTERNAL.value:
+            return None
+        raw["mirror_status"] = status
+        raw["mirrored_at"] = mirrored_at.isoformat() if mirrored_at else None
+        updated = AssetRecord.model_validate(raw)
+        document["assets"][key] = updated.model_dump(mode="json")
+        self._write(document)
+        return updated

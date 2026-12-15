@@ -107,6 +107,7 @@ export interface MetricLineageMapping {
   transform: string
   confidence: number
   valid_from: string
+  asset_ref: string | null
 }
 
 export interface MetricLineage {
@@ -159,6 +160,8 @@ export interface AssetRow {
   tags: string[]
   scopes: string[]
   source_ref: string
+  mirror_status: '' | 'pending' | 'mirrored' | 'failed'
+  mirrored_at: string | null
 }
 
 export interface AssetCreatePayload {
@@ -187,6 +190,50 @@ export function updateAssetScopes(
     method: 'PATCH',
     body: JSON.stringify({ scopes }),
   })
+}
+
+export function syncAssetMirror(fullName: string): Promise<AssetRow> {
+  return request(`/assets/${encodeURIComponent(fullName)}/sync`, {
+    method: 'POST',
+    body: '{}',
+  })
+}
+
+export interface NamespaceScopeRow {
+  namespace: string
+  scopes: string[]
+}
+
+export function getAssetNamespaceScopes(): Promise<NamespaceScopeRow[]> {
+  return getJson<NamespaceScopeRow[]>('/asset-namespaces/scopes')
+}
+
+export function updateAssetNamespaceScopes(
+  namespace: string,
+  scopes: string[],
+): Promise<NamespaceScopeRow> {
+  return request(`/asset-namespaces/scopes/${encodeURIComponent(namespace)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ scopes }),
+  })
+}
+
+export interface OboIssuancePayload {
+  subject: string
+  scopes: string[]
+  actor_scopes?: string[]
+}
+
+export interface OboIssuanceResult {
+  access_token: string
+  token_type: string
+  expires_in: number
+  on_behalf_of: { subject: string; tenant: string; scopes: string[] }
+  effective_scopes: string[]
+}
+
+export function issueOboToken(payload: OboIssuancePayload): Promise<OboIssuanceResult> {
+  return request('/auth/obo', { method: 'POST', body: JSON.stringify(payload) })
 }
 
 export interface RowRule {

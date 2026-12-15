@@ -31,13 +31,15 @@ uv run uvicorn core.admin_api.app:app --port 8000
 
 ## 数据治理（阶段 1）
 
-统一资产目录、数据源注册表、解析血缘与数据策略都跟随 `PLATFORM_DATA_DIR`；未配置时开发态默认落到 `.runtime/data`，事件、payload、轨迹、审计、资产目录、数据源与解析血缘均为文件持久化（重启不丢）。开发态 `.runtime/data` 为本地运行目录，已被 Git 忽略；测试通过 `tests/conftest.py` 为每个用例注入独立 `PLATFORM_DATA_DIR`。资产目录通过 `POST/GET /api/v1/assets` 注册/查询，支持 `table`、`volume`、`model`、`external` 四类资产与 `catalog.schema.asset` 三级命名空间。未登记资产默认拒绝（`can_read_asset` fail-closed）；`semantics/mappings.yaml` 的 `asset_ref` 把指标字段映射到资产，运行时须先在资产目录登记，夹具引导（`bootstrap_gateway`）会按夹具 tenant 自动登记映射引用的资产，`explain_provenance` 会展开 `field_mapping → asset → column`。
+统一资产目录、数据源注册表、解析血缘与数据策略都跟随 `PLATFORM_DATA_DIR`；未配置时开发态默认落到 `.runtime/data`，事件、payload、轨迹、审计、资产目录、数据源与解析血缘均为文件持久化（重启不丢）。开发态 `.runtime/data` 为本地运行目录，已被 Git 忽略；测试通过 `tests/conftest.py` 为每个用例注入独立 `PLATFORM_DATA_DIR`。资产目录通过 `POST/GET /api/v1/assets` 注册/查询，支持 `table`、`volume`、`model`、`external` 四类资产与 `catalog.schema.asset` 三级命名空间。未登记资产默认拒绝（`can_read_asset` fail-closed）；`semantics/mappings.yaml` 的 `asset_ref` 把指标字段映射到资产，运行时须先在资产目录登记，夹具引导（`bootstrap_gateway`）会按夹具 tenant 自动登记映射引用的资产，`explain_provenance` 会展开 `field_mapping → asset → column`，语义页血缘抽屉也会展示资产与 `asset_ref.source_field` 列血缘。
+
+命名空间级默认 scope 通过 `GET /api/v1/asset-namespaces/scopes` 与 `PUT /api/v1/asset-namespaces/scopes/{namespace}` 管理（`catalog` 或 `catalog.schema`），资产未显式配置 scope 时逐层继承；前端资产页提供“命名空间 ACL”对话框。`external` 资产为免 ETL 镜像源：登记后 `mirror_status=pending`，通过 `POST /api/v1/assets/{full_name}/sync` 校验 `source_ref` 已在数据源注册表登记且健康后更新为 `mirrored` 并记录 `mirrored_at`，源不存在或 `down` 时返回 409 并持久化 `failed`；前端资产页显示镜像状态并提供“同步镜像”。
 
 数据源注册表持久化到 `PLATFORM_DATA_DIR/sources.json`，通过 `GET/POST/PATCH/DELETE /api/v1/sources` 管理并严格按 tenant 隔离；`reconnect` 会结合适配器健康快照更新持久化 health。
 
 权限策略定义来自版本化文件 `config/policies.yaml`（`scope → 可见视图`），文件缺失时 fail-closed，不再在代码里内置默认策略；`PATCH /api/v1/policies` 才写回同一文件。
 
-行/列/标签策略文件默认位于 `config/data_policies.yaml`，可通过 `GET/PATCH /api/v1/data-policies` 读取与整体替换：
+行/列/标签策略默认定义在版本化文件 `config/data_policies.yaml`（缺失时 fail-closed），可通过 `GET/PATCH /api/v1/data-policies` 读取与整体替换；前端策略页的“运行时数据策略”为结构化表单（按 scope 编辑行规则、列规则与标签规则），不再直接编辑裸 JSON：
 
 ```yaml
 version: "1.0.0"
@@ -54,7 +56,9 @@ policies:
     require_tags: [approved]
 ```
 
-`rows` 为白名单过滤，payload 缺失字段或无法读取时拒绝；`columns.deny` 直接拒绝事实/查询，`columns.mask` 在读取 payload 时替换为 `***`；`deny_tags` / `require_tags` 是基于资产 `tags` 的 ABAC 规则（命中 deny 或未满足 require 即拒绝）。策略每次调用都重新读取，Admin PATCH 后即时生效。
+`rows` 为白名单过滤，payload 缺失字段或无法读取时拒绝；`columns.deny` 直接拒绝事实/查询，`columns.mask` 在读取 payload 时替换为 `***`；`deny_tags` / `require_tags` 是基于资产 `tags` 的 ABAC 规则（命中 deny 或未满足 require 即拒绝）。策略每次调用都重新读取，Admin PATCH 后即时生效。OBO 令牌签发入口 `POST /api/v1/auth/obo` 在策略页“OBO 签发”标签页提供表单（被代理人 subject + 收窄后的 scopes，返回 token 与 effective_scopes）。
+
+Phase 1 能力评测集位于 `evaluations/datasets/phase1_cases.json`，由 `evaluations/runners/check_phase1.py` 读取执行（覆盖目录 ACL/未登记拒绝、标签 ABAC、列级血缘落盘重启还原、Tracing v2 plan/result/root_cause 与 v2 轨迹回流），已纳入 `scripts/verify_offline.sh` 第 4 步。
 
 OBO 由可信身份层在 token 中注入 `obo_sub`、`obo_tenant`、`obo_scope`，Agent 可见工具参数不暴露这些字段。权限网关要求被代理人与调用方 tenant 一致，并把调用方 scope 与被代理人 scope 求交集后作为有效权限。
 

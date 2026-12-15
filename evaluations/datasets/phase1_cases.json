@@ -1,0 +1,78 @@
+{
+  "version": "1.0.0",
+  "description": "Phase 1 功能评测集：目录 ACL/标签 ABAC、列级血缘持久化、Tracing v2 诊断与反馈。",
+  "catalog_cases": [
+    {
+      "name": "scope 相交允许读取",
+      "asset_ref": "analytics.sales.orders",
+      "asset_scopes": ["sales:read"],
+      "asset_tags": [],
+      "identity_scopes": ["sales:read"],
+      "expected": true
+    },
+    {
+      "name": "scope 不相交拒绝读取",
+      "asset_ref": "analytics.sales.orders",
+      "asset_scopes": ["finance:read"],
+      "asset_tags": [],
+      "identity_scopes": ["sales:read"],
+      "expected": false
+    },
+    {
+      "name": "未登记资产默认拒绝",
+      "asset_ref": "analytics.sales.unregistered",
+      "asset_scopes": null,
+      "asset_tags": [],
+      "identity_scopes": ["sales:read"],
+      "expected": false
+    }
+  ],
+  "tag_cases": [
+    {
+      "name": "命中 deny_tags 拒绝",
+      "policy": {"deny_tags": ["pii"]},
+      "asset_tags": ["pii", "sales"],
+      "expected": false
+    },
+    {
+      "name": "未命中 deny_tags 允许",
+      "policy": {"deny_tags": ["pii"]},
+      "asset_tags": ["sales"],
+      "expected": true
+    },
+    {
+      "name": "缺少 require_tags 拒绝",
+      "policy": {"require_tags": ["approved"]},
+      "asset_tags": ["sales"],
+      "expected": false
+    },
+    {
+      "name": "满足 require_tags 允许",
+      "policy": {"require_tags": ["approved"]},
+      "asset_tags": ["sales", "approved"],
+      "expected": true
+    }
+  ],
+  "lineage_case": {
+    "query": "订单金额",
+    "metric_urn": "urn:metric:order_amount:v1",
+    "asset_ref": "analytics.sales.orders",
+    "source_field": "amount"
+  },
+  "tracing_cases": [
+    {
+      "name": "成功调用记录 plan/result/root_cause",
+      "query": "订单金额",
+      "token_budget": 1000,
+      "expected_status": "ok",
+      "expected_root_cause": ""
+    },
+    {
+      "name": "拒绝调用记录根因",
+      "query": "订单金额",
+      "token_budget": 0,
+      "expected_status": "denied",
+      "expected_root_cause": "token_budget"
+    }
+  ]
+}
