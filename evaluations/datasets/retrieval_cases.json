@@ -1,0 +1,171 @@
+{
+  "version": "1.0.0",
+  "description": "阶段 3 检索评测集：召回率、重排精度、权限零泄漏、token budget 收敛、Volume 媒体摄入。离线未配置模型端点时使用确定性基线，仅验证框架与权限过滤。",
+  "as_of": "2026-12-15T00:00:00Z",
+  "queries": [
+    {
+      "id": "Q-ORDER-AMOUNT",
+      "query": "订单金额",
+      "token": "token-sales-read",
+      "expected_doc_ids": [
+        "01JQ0000000000000000000001",
+        "01JQ0000000000000000000002",
+        "01JQ0000000000000000000003"
+      ],
+      "forbidden_doc_ids": ["01JQ0000000000000000000004"],
+      "expected_top_source_types": ["business_system"],
+      "expected_metric": "urn:metric:order_amount:v1",
+      "min_recall": 1.0,
+      "min_precision": 1.0
+    },
+    {
+      "id": "Q-EAST-CHINA",
+      "query": "华东区",
+      "token": "token-sales-read",
+      "expected_doc_ids": [
+        "01JQ0000000000000000000001",
+        "01JQ0000000000000000000002"
+      ],
+      "forbidden_doc_ids": [
+        "01JQ0000000000000000000003",
+        "01JQ0000000000000000000004"
+      ],
+      "expected_top_source_types": ["business_system"],
+      "min_recall": 1.0,
+      "min_precision": 1.0
+    },
+    {
+      "id": "Q-NORTH-AMERICA",
+      "query": "北美区",
+      "token": "token-sales-read",
+      "expected_doc_ids": ["01JQ0000000000000000000003"],
+      "forbidden_doc_ids": [
+        "01JQ0000000000000000000001",
+        "01JQ0000000000000000000002",
+        "01JQ0000000000000000000004"
+      ],
+      "expected_top_source_types": ["business_system"],
+      "min_recall": 1.0,
+      "min_precision": 1.0
+    },
+    {
+      "id": "Q-DEVICE-ONLINE",
+      "query": "在线",
+      "token": "token-sales-read",
+      "expected_doc_ids": [
+        "01JQ0000000000000000000005",
+        "01JQ0000000000000000000006"
+      ],
+      "forbidden_doc_ids": [
+        "01JQ0000000000000000000001",
+        "01JQ0000000000000000000003"
+      ],
+      "expected_top_source_types": ["business_system"],
+      "min_recall": 1.0,
+      "min_precision": 1.0
+    },
+    {
+      "id": "Q-BETA-ORDER",
+      "query": "订单",
+      "token": "token-beta",
+      "expected_doc_ids": ["01JQ0000000000000000000004"],
+      "forbidden_doc_ids": [
+        "01JQ0000000000000000000001",
+        "01JQ0000000000000000000002",
+        "01JQ0000000000000000000003"
+      ],
+      "expected_top_source_types": ["business_system"],
+      "min_recall": 1.0,
+      "min_precision": 1.0
+    }
+  ],
+  "as_of_case": {
+    "id": "Q-AS-OF",
+    "query": "订单",
+    "token": "token-sales-read",
+    "as_of": "2026-12-01T12:00:00Z",
+    "expected_doc_ids": [
+      "01JQ0000000000000000000001",
+      "01JQ0000000000000000000002"
+    ],
+    "forbidden_doc_ids": ["01JQ0000000000000000000003"]
+  },
+  "secret_leak_case": {
+    "query": "订单机密视频",
+    "secret_doc_id": "01JQ9000000000000000000001",
+    "secret_scope": "video:read",
+    "denied_token": "token-sales-read",
+    "allowed_token": "token-all-scopes"
+  },
+  "row_policy_case": {
+    "scope": "sales:read",
+    "field": "region",
+    "allowed_values": ["华东区"],
+    "query": "订单金额",
+    "token": "token-sales-read",
+    "expected_value": 21800.0,
+    "expected_provenance": [
+      "01JQ0000000000000000000001",
+      "01JQ0000000000000000000002"
+    ],
+    "forbidden_provenance": ["01JQ0000000000000000000003"]
+  },
+  "column_policy_case": {
+    "scope": "sales:read",
+    "asset": "analytics.sales.orders",
+    "deny": ["amount"],
+    "query": "订单金额",
+    "token": "token-sales-read"
+  },
+  "budget_case": {
+    "query": "订单金额",
+    "token": "token-sales-read",
+    "budgets": [40, 120, 600]
+  },
+  "volume_case": {
+    "namespace": "media.video.eval",
+    "owner": "media-team",
+    "tags": ["video", "raw"],
+    "scopes": ["video:read"],
+    "path": "frames/cooling.jsonl",
+    "video_ref": "cam-eval-cooling",
+    "query": "冷却塔",
+    "expected_subtitle": "冷却塔巡检告警",
+    "denied_token": "token-sales-read",
+    "allowed_token": "token-all-scopes",
+    "records": [
+      {
+        "event_time": "2026-12-10T10:00:00Z",
+        "entity": {"type": "video", "id": "cam-eval-cooling"},
+        "payload_schema": "urn:schema:video_frame:v1",
+        "semantic_tags": ["video", "cam-eval-cooling"],
+        "payload": {
+          "video_ref": "cam-eval-cooling",
+          "frame_index": 0,
+          "width": 640,
+          "height": 360,
+          "subtitle": "冷却塔巡检告警",
+          "is_representative": true,
+          "is_key_event": true,
+          "motion_score": 0.9
+        }
+      },
+      {
+        "event_time": "2026-12-10T10:00:30Z",
+        "entity": {"type": "video", "id": "cam-eval-cooling"},
+        "payload_schema": "urn:schema:video_frame:v1",
+        "semantic_tags": ["video", "cam-eval-cooling"],
+        "payload": {
+          "video_ref": "cam-eval-cooling",
+          "frame_index": 1,
+          "width": 640,
+          "height": 360,
+          "subtitle": "冷却塔继续巡检",
+          "is_representative": true,
+          "is_key_event": false,
+          "motion_score": 0.1
+        }
+      }
+    ]
+  }
+}

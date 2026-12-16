@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "description": "Phase 2 能力评测集：本体消歧、确定性编译、参数化 AST、受控执行、计划回放与版本化。",
+  "disambiguation_cases": [
+    {
+      "query": "设备在线率",
+      "expected_metric": "urn:metric:device_online_rate:v1"
+    },
+    {
+      "query": "订单的率",
+      "expected_metric": "urn:metric:order_anomaly_rate:v1"
+    },
+    {
+      "query": "订单金额",
+      "expected_metric": "urn:metric:order_amount:v1"
+    }
+  ],
+  "ambiguous_case": {
+    "query": "率是多少",
+    "expected_candidates": [
+      "urn:metric:device_online_rate:v1",
+      "urn:metric:order_anomaly_rate:v1"
+    ]
+  },
+  "query_cases": [
+    {
+      "query": "订单金额",
+      "expected_dimensions": [],
+      "expected_values": [37300.0]
+    },
+    {
+      "query": "华东区订单金额",
+      "expected_dimensions": [],
+      "expected_values": [21800.0]
+    },
+    {
+      "query": "按区域订单金额",
+      "expected_dimensions": ["region"],
+      "expected_values": [15500.0, 21800.0]
+    }
+  ],
+  "determinism_case": {
+    "query": "按区域订单金额",
+    "as_of": "2026-12-15T00:00:00Z",
+    "expected_action": "aggregate_by_dimension"
+  },
+  "validation_failure_case": {
+    "query": "订单金额",
+    "as_of": "2025-01-01T00:00:00Z",
+    "expected_code": "ONTOLOGY_VALIDATION_FAILED"
+  },
+  "version_case": {
+    "metric_urn": "urn:metric:order_count:v1",
+    "changes": {
+      "aggregation": "sum",
+      "field": "amount"
+    },
+    "expected_new_urn": "urn:metric:order_count:v2"
+  },
+  "ontology_publish_case": {
+    "new_version": "1.1.0",
+    "description": "评测发布的新本体版本"
+  }
+}

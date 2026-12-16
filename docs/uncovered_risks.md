@@ -143,3 +143,155 @@ type: project
 
 **Why:** 用户明确要求"记录所有未覆盖的风险"，且 PRD 在 M1、M2、M3 后持续更新，既有实现可能已不满足新约束；这些风险不可从当前代码或 git 历史推导。
 **How to apply:** 每个里程碑/阶段收尾时对照此清单更新；剩余阻塞需要 Go/Java 工具链、opencv wheel、本地 Docker 基础镜像与真实组件联调环境。
+
+
+**阶段 2 语义层完成后的状态更新（2026-12-15）**
+
+- 已落地 AI-Ready 语义层：`semantics/ontology.yaml`（实体/属性/关系/规则/动作，版本发布与归档）、
+  `semantics/views.yaml`（维度与指标视图）、`core/semantic_layer/compiler.py`（确定性语义编译器、
+  参数化查询 AST、受控执行器、计划持久化与回放）；`SemanticResolver` 与 `query_timeseries` 已接入，
+  Admin API 增加 ontology/versions、metrics/{urn}/versions、dimensions、metric-views、semantic/* 端点，
+  前端语义层页扩展为四个标签页。评测 `check_phase2.py` 15 项全部 `[PASS]`，全量 pytest 159 passed，
+  前端 `pnpm --dir web build` 通过。
+- 仍未关闭（与阶段 2 无关）：阶段 3 真实向量/混合检索与 Volume/vus/OpenCUA 真实管线（模型端点按规划暂缓，
+  检索质量不验收）、阶段 4 质量引擎与治理 Agent、阶段 5 连接器框架/声明式管线/DAG/CI-CD Bundle、
+  阶段 6 多 Agent/workspace_rule/四层记忆与安全加固、阶段 7 BI 看板/完整 compose 与 OTLP exporter、
+  `vendor/wheels` 缺 `opencv-python-headless`、浏览器 E2E、连接器/基础设施本地二进制构建（缺 Go/Java/C++ 工具链）、
+  PRD §12 R1–R6 外部许可核实。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 2 已按"数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项"交付。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论。
+
+**阶段 3 检索与 Volume 完成后的状态更新（2026-12-15）**
+
+- 已落地混合检索与多模态接入：`config/retrieval.yaml`（embedding/rerank/hybrid 权重/候选与 top_k）、
+  `core/retrieval/`（provider 协议、HTTP 与离线确定性基线、SQLite 向量索引、混合检索器、运行时装配）、
+  生产 `KafkaEventStore` 移除 `[0.0]` 占位接入 Qdrant 向量写入/检索与重排、`search_context` 走租户+ACL 预过滤
+  混合检索并记录越权统计与审计；`VolumeStore` 与 `volume_media` 适配器替代桩，Admin 新增 retrieval/volumes 端点，
+  前端新增 `/retrieval` 与 `/volumes` 页面；`PLATFORM_VIDEO_BACKEND`/`PLATFORM_CUA_BACKEND` 支持 baseline 标签，
+  选 vus/opencua 且本地制品缺失时 fail-closed。评测 `check_phase3.py` 17 项全部 `[PASS]`（含 5 条查询召回/精度、
+  零权限泄漏、行/列策略、token 预算、Volume 端到端），全量 pytest 与前端构建通过。
+- 仍未关闭（与阶段 3 无关）：真实 embedding/rerank 模型质量验收（模型端点按用户决定暂缓，当前仅验收框架与权限过滤）、
+  vus/OpenCUA 真实后端制品与 `opencv-python-headless` wheel、阶段 4 质量引擎与治理 Agent、阶段 5 连接器框架/
+  声明式管线/DAG/CI-CD Bundle、阶段 6 多 Agent/workspace_rule/四层记忆与安全加固、阶段 7 BI 看板/完整 compose 与
+  OTLP exporter、浏览器 E2E、连接器/基础设施本地二进制构建（缺 Go/Java/C++ 工具链）、PRD §12 R1–R6 外部许可核实。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 3 按"数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项"交付。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论。
+
+**阶段 4 质量引擎与治理 Agent 完成后的状态更新（2026-12-15）**
+
+- 已落地数据质量闭环：`config/quality_rules.yaml`（6 条声明式规则、质量 fact 有效期、5 种漂移阈值）与 `core/quality/`
+  （`models.py`/`rules.py`/`drift.py`/`engine.py`/`store.py`/`governance_agent.py`/`service.py`）；5 类规则（completeness/
+  freshness/uniqueness/validity/consistency）、5 种漂移（ks/psi/wasserstein/chi_square/js）、字段剖析、告警与阻断、
+  质量 fact（`qfact-*`，`urn:metric:quality_<type>:v1`，带 provenance 与有效期）、确定性治理 Agent（PII 检测、规则推荐、
+  元数据补全、根因诊断，建议需人工 accept）；网关对阻断事件拒绝并写审计（不降级返回部分数据），质量 fact 过期返回
+  `FACT_EXPIRED`；Admin 新增 `/api/v1/quality/*` 端点，前端新增 `/quality` 页面（四标签）。评测 `check_phase4.py` 12 项
+  全部 `[PASS]`（已纳入 `scripts/verify_offline.sh`），全量 pytest 与前端构建通过。
+- 仍未关闭（与阶段 4 无关）：真实 embedding/rerank 模型质量验收（模型端点暂缓）、vus/OpenCUA 真实后端制品与
+  `opencv-python-headless` wheel、阶段 5 连接器框架/声明式管线/DAG/CI-CD Bundle、阶段 6 多 Agent/workspace_rule/
+  四层记忆与安全加固、阶段 7 BI 看板/完整 compose 与 OTLP exporter、浏览器 E2E、连接器/基础设施本地二进制构建
+  （缺 Go/Java/C++ 工具链）、PRD §12 R1–R6 外部许可核实。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 4 按"数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项"交付。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论。
+
+**阶段 5 声明式管线、DAG 调度与 Bundle 完成后的状态更新（2026-12-15）**
+
+- 已落地数据工程闭环：`config/connectors.yaml` 与 `config/pipelines.yaml` 声明式配置（缺失/非法 fail-closed），
+  `core/pipeline/`（`models.py`/`connectors.py`/`stores.py`/`dag.py`/`schedule.py`/`engine.py`/`store.py`/`service.py`/`bundle.py`）：
+  连接器框架（volume/file/http，机密仅用 `*_env`/`token_env`，路径穿越拒绝）、ODS/DWD/DWS/DIM/ADS 分层变换
+  （select/rename/cast/filter/derive/dedup/aggregate/limit/join）、7 类 expectations（fail 阻断物化且不覆盖旧表并写
+  质量告警，warn 仅告警）、同 `logical_date` 幂等与 SQLite 事务化物化表、跨管线依赖闭包/拓扑 DAG 与失败下游跳过、
+  5 字段 cron 调度器 tick 与槽位幂等、CI/CD Bundle 校验和导出/离线校验 CLI；Admin 新增 `/api/v1/pipelines/*` 与
+  `/api/v1/connectors/*`，前端新增 `/pipelines` 页面（四标签）；评测 `check_phase5.py` 12 项全部 `[PASS]`（已纳入
+  `scripts/verify_offline.sh`），全量 pytest 与前端构建通过。
+- 仍未关闭（与阶段 5 无关）：真实 embedding/rerank 模型质量验收（模型端点暂缓）、vus/OpenCUA 真实后端制品与
+  `opencv-python-headless` wheel、Airbyte 等重型外部连接器本地构建制品接入、调度器常驻守护/分布式锁（当前为外部
+  触发的确定性 tick）、阶段 6 多 Agent/workspace_rule/四层记忆与安全加固、阶段 7 BI 看板/完整 compose 与 OTLP
+  exporter、浏览器 E2E、连接器/基础设施本地二进制构建（缺 Go/Java/C++ 工具链）、PRD §12 R1–R6 外部许可核实。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 5 按"数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项"交付。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论。
+
+**阶段 6 多 Agent、Memory 与安全加固完成后的状态更新（2026-12-15）**
+
+- 已落地 Agent 协作与安全闭环：`config/agents.yaml`（子 Agent/流水线，白名单工具与非提权只读 scope 校验）、
+  `config/workspace_rules.yaml`（工作区规则/版本）、`config/security.yaml`（熔断阈值、双引擎、AST 上限、HITL 动作）；
+  `core/agents/`（模型、YAML 存储、SQLite 审批/运行/记忆存储、四层记忆与 AgentService：受控工具调用、scope 校验、
+  令牌签发、流水线与 `fact_id` 串联、Owner 审核原子决策、HITL、情景记忆）；`core/security/`（三要素熔断持久化、
+  双引擎注入检测、AST LIMIT 护栏、安全服务）；网关接入双引擎检测与熔断错误映射；Admin 新增 `/api/v1/security/*`、
+  `/api/v1/agents*`、`/api/v1/agent-pipelines*`、`/api/v1/workspace-rules*`、`/api/v1/approvals*`、`/api/v1/memory*`；
+  前端新增 `/agents` 页面（五标签）。评测 `check_phase6.py` 13 项全部 `[PASS]`（已纳入 `scripts/verify_offline.sh`），
+  全量 pytest `206 passed`，前端构建通过。
+- 仍未关闭（与阶段 6 无关）：阶段 7 BI 问数/钻取与看板、完整 compose 服务与 OTLP exporter（当前仅 debug）、
+  `vendor/wheels` 缺 `opencv-python-headless` wheel 导致干净机离线重建未验证、vus/OpenCUA 真实后端制品、
+  真实 embedding/rerank 模型质量验收（模型端点暂缓）、Airbyte 等重型连接器本地制品、调度器常驻守护/分布式锁、
+  浏览器 E2E、连接器/基础设施本地二进制构建（缺 Go/Java/C++ 工具链）、PRD §12 R1–R6 外部许可核实。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 6 按"数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项"交付。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论。
+
+**阶段 7 BI 问数、生产编排与 OTLP 导出链路完成后的状态更新（2026-12-15）**
+
+- 已落地 BI 与生产化闭环：`core/bi/`（`models.py`/`store.py`/`service.py`）提供自然语言问数、图表自动推荐与显式覆盖、
+  指标下钻、查询历史与仪表盘 CRUD/刷新，持久化于 `PLATFORM_DATA_DIR/bi.db` 并按租户隔离；问数复用语义查询的
+  `run_semantic_query`（视图/资产 ACL、列 mask、provenance、计划回放）；语义编译器新增显式 `filters`/`limit`
+  （默认 100、上限 1000）且回放哈希一致；Admin API 新增 `GET /api/v1/health` 与 `/api/v1/bi/*`；前端新增 `/bi`
+  （`BiView.vue` 四标签 + `BiChart.vue` ECharts 图表）；开发账号 `admin` 增加 `sales:read`/`timeseries:read`。
+  OTLP：`core/governance/audit.py` 支持 `OTEL_EXPORTER_OTLP_ENDPOINT` 驱动的真实 OTLP gRPC 导出（`BatchSpanProcessor`），
+  collector 经 `OTEL_BACKEND_ENDPOINT` 转发到 Tempo；compose 重写并新增 `production` profile
+  （kafka/minio/qdrant/graphiti/falkordb/tempo）、`infra/tempo-config.yaml` 与 `web/nginx.conf`。评测
+  `check_phase7.py` 10 项全部 `[PASS]`（已纳入 `scripts/verify_offline.sh`），全量 pytest `213 passed, 2 warnings`，
+  `pnpm --dir web build` 通过。
+- **容器镜像构建与运行 smoke（2026-12-15）**：`docker compose --project-directory infra build admin-api web` 构建成功；
+  运行 `infra-admin-api:latest` 容器 5 秒内 `/api/v1/health` 返回 200（`{"status":"ok","service":"admin-api"}`），
+  `infra-web:latest` 容器 nginx 返回 200 与前端 `<title>领域数据工程化平台</title>`。构建过程中发现并修复了 4 个镜像运行时
+  缺口：(1) 阿里云镜像 `pip install uv` 会装到 `uv==0.1.12`（无 `uv sync`），固定为 `uv==0.11.33`；(2) 运行时依赖
+  `mcp` 来自 `third_party/fastmcp`（不在 `uv.lock`），改为复制本地源码并以 `UV_DYNAMIC_VERSIONING_BYPASS=2.3.1.dev20+77001c96`
+  可编辑安装（slim 镜像无 git）；(3) 检索/连接器运行时导入 `httpx`（`pyproject.toml` 仅列在 dev 组），镜像补装
+  `httpx>=0.28,<1`；(4) `web/nginx.conf` 改为 `resolver 127.0.0.11` + 变量 `proxy_pass`，避免 admin-api 未启动时
+  nginx 直接退出。构建依赖 `docker.1ms.run` 与阿里云 PyPI 镜像，当前网络下耗时可达数分钟至十余分钟且偶发
+  EOF/超时，需要重试；`otel-collector` 镜像与 `production` profile 服务仍未本地构建/联调。
+- **浏览器 E2E 已执行（本地开发服务器，headless）**：使用 `agent-browser 0.27.0` 以独立 `PLATFORM_DATA_DIR`
+  （`.runtime/e2e_data`）启动 Admin API 与 `pnpm --dir web dev`，通过密码登录 `admin / admin123`，清空 console/errors 后
+  遍历全部 12 个路由（`/`、`/sources`、`/semantics`、`/policies`、`/assets`、`/volumes`、`/retrieval`、`/quality`、
+  `/pipelines`、`/agents`、`/bi`、`/traces`）均正常渲染；写操作覆盖：新增数据源 `e2e:orders` 并刷新后保持、BI 提问
+  `各区域订单金额`（2 行）+ 选行下钻 `device_id`（过滤 `区域=北美区`，1 行）+ 查询历史刷新后保持、创建仪表盘
+  `销售经营看板`（2 个 widget）并刷新数据、刷新后保持、创建 Volume `e2e.demo.raw` 并刷新后保持、登记
+  `frames/day2.jsonl` 并摄入（HTTP 200）、质量页“运行全部规则”（页面结果更新）、智能体页“写入记忆”（HTTP 201）。
+  E2E 发现并修复了一处前端缺陷：`web/src/element-plus.ts` 未注册 Element Plus 的 `v-loading` 指令，导致多个页面
+  出现 console warning `Failed to resolve directive: loading`；已注册 `ElLoading` 及 loading 样式，修复后全页面复走
+  console 仅剩 Vite debug 日志、无 warning/error，前端重新构建通过。本地截图保存在 `.runtime/e2e_bi.png` 与
+  `.runtime/e2e_bi_dashboard.png`（已被 Git 忽略）。
+- **E2E 中仍暴露的未关闭项**：(1) 管线页“执行 DAG”在全新隔离数据目录下按 fail-closed 正确显示失败——默认连接器引用
+  Volume 文件 `sales/business/orders/orders.jsonl` 不存在；同时 Volume UI 创建 `sales/business/orders` 被后端 400 拒绝
+  （Volume 命名空间格式与连接器 `config.volume` 字符串不一致），因此目前无法仅通过前端为默认管线准备该输入，需统一
+  命名规则或提供种子/API 入口；DAG 成功路径仍由测试与评测覆盖，未在浏览器中成功跑通。(2) 未测试 OIDC 浏览器登录流程
+  （本地仅验证密码登录）。(3) 未测试真实浏览器中语义层版本创建与策略保存（会写回仓库 YAML，E2E 有意未触发以免污染
+  仓库，由 pytest/评测覆盖）。
+- **仍未关闭（阶段 7 之外或环境阻塞）**：干净机离线重建仍缺 `opencv-python-headless` wheel（本机 uv/pip 缓存与 `vendor/`
+  均无，且禁止公网安装）；`production` profile 的 kafka/minio/qdrant/graphiti/falkordb/tempo 镜像与 Graphiti 服务未在
+  本地拉取/构建/联调（Graphiti 还需 `PLATFORM_GRAPHITI_LLM_API_KEY`）；真实 OTel Collector → Tempo 容器链路未实测
+  （真实 OTLP gRPC 导出已用本地 gRPC collector 在测试中验证收到 span）；`infra/Dockerfile.api` 的 OTLP exporter、
+  本地 `third_party/fastmcp`（版本旁路固定）与 `httpx` 依赖在构建期经阿里云镜像/本地源码安装，未全部写入
+  `pyproject.toml`/`uv.lock`（`httpx` 仍在 dev 组、`mcp` 依赖本地 clone），纯离线构建该镜像需补充本地 wheel/缓存或
+  调整依赖声明与锁文件；真实 embedding/rerank 模型质量验收（模型端点暂缓）、vus/OpenCUA 真实后端制品、Airbyte 等重型连接器
+  本地制品、调度器常驻守护/分布式锁、连接器/基础设施本地二进制构建（缺 Go/Java/C++ 工具链）、PRD §12 R1–R6
+  外部许可核实。
+
+**LoginOne OIDC 登录集成（2026-12-16）**
+
+- 已完成：`web/src/views/LoginView.vue` 企业 OIDC 入口对接 LoginOne（`http://localhost:5173` 门户、后端 `http://localhost:3000`），
+  在 LoginOne 注册平台客户端（回调白名单含 `localhost/127.0.0.1:5174/oidc/callback`）；平台 `OidcIdentityProvider` 兼容
+  LoginOne 无 `kid` 的 RS256 令牌（JWKS 多密钥遍历验签）与无 `tenant` claim（`PLATFORM_OIDC_DEFAULT_TENANT`），前端回调支持
+  IdP `error` 参数。已验证：真实登录页 → LoginOne `oidc_ctx` 横幅显示“领域数据工程化平台” → 账号密码登录 → 授权确认页
+  展示请求 scopes → 授权后回调地址生成 `code/state`；使用真实 LoginOne 令牌调用 `OidcIdentityProvider.resolve` 得到
+  `tenant=acme` 与完整平台 scopes；`tests/test_oidc_identity.py` 覆盖无 `kid` + 默认 tenant 与 RS256 验签。
+- 未关闭：浏览器侧“回调页用 code 换 token 并进入平台首页/受保护接口”的完整 E2E 未在本次运行中完成（本地平台前后端后台任务被
+  用户取消后未再启动）；需同时启动平台 API（带上述 `PLATFORM_OIDC_*` 环境变量）与前端 dev（读取 `web/.env.local`）后复测一次。
+  LoginOne 本地 `client_id` 配置在 `web/.env.local`（Git 忽略），未写入仓库；其他环境部署需按 runbook 重新注册客户端。
+  LoginOne 授权端点不做 scope 子集校验，平台请求所需 scope 会被原样签入令牌，接入新 IdP 时需在 IdP 侧限制允许 scope。
+
+**Why:** 用户明确要求记录所有未覆盖风险；阶段 7 按“数据模型 + 持久化 + API + 前端 + 治理接入 + 测试 + 文档 + 评测项”交付，并如实记录 E2E 与离线重建结果。
+**How to apply:** 后续阶段收尾时继续追加小节，不要覆盖历史结论；未验证项不得在交接文档中写成已通过。

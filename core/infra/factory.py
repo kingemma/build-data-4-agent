@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.governance.audit import AuditTrail, configure_production_otel
+from core.governance.audit import AuditTrail, configure_otel_from_env
 from core.governance.trace_feedback import TraceStore
 from core.infra.adapters import KafkaEventStore, MinioPayloadStore, PersistentTraceStore
 from core.infra.artifacts import verify_runtime_artifacts
@@ -39,6 +39,11 @@ def build_runtime_components(config: RuntimeConfig | None = None) -> RuntimeComp
             if config.audit_database_url and ":memory:" not in config.audit_database_url
             else f"sqlite+aiosqlite:///{(directory / 'audit.db').as_posix()}"
         )
+        configure_otel_from_env(
+            config.otel_endpoint,
+            service_name="domain-data-platform.admin-api",
+            batch=True,
+        )
         return RuntimeComponents(
             event_store=FileEventStore(directory / "events.db"),
             payload_store=FilePayloadStore(directory),
@@ -54,10 +59,22 @@ def build_runtime_components(config: RuntimeConfig | None = None) -> RuntimeComp
     assert config.minio_access_key is not None
     assert config.minio_secret_key is not None
     assert config.qdrant_url is not None
-    configure_production_otel(config.otel_endpoint or "")
+    from core.retrieval.runtime import retrieval_runtime_from_config
+
+    retrieval_runtime = retrieval_runtime_from_config(config)
+    configure_otel_from_env(
+        config.otel_endpoint,
+        service_name="domain-data-platform.admin-api",
+        batch=True,
+    )
     return RuntimeComponents(
         event_store=KafkaEventStore(
-            config.kafka_bootstrap, config.kafka_topic, config.qdrant_url
+            config.kafka_bootstrap,
+            config.kafka_topic,
+            config.qdrant_url,
+            embedding_provider=retrieval_runtime.embedding_provider,
+            reranker=retrieval_runtime.reranker,
+            retrieval_config=retrieval_runtime.config,
         ),
         payload_store=MinioPayloadStore(
             config.minio_endpoint,

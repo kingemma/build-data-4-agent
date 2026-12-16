@@ -7,8 +7,13 @@ from datetime import datetime, timezone
 from typing import Any
 
 from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SpanExporter, SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import (
+    BatchSpanProcessor,
+    SimpleSpanProcessor,
+    SpanExporter,
+)
 from sqlalchemy import Column, DateTime, Integer, String, Text, insert, select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -20,6 +25,7 @@ from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import StaticPool
 
 TRACER_NAME = "domain-data-platform.context-gateway"
+DEFAULT_OTEL_SERVICE_NAME = "domain-data-platform"
 
 
 class Base(DeclarativeBase):
@@ -41,20 +47,66 @@ class AuditRecord(Base):
     duration_ms: Any = Column(Integer, nullable=False, default=0)
 
 
-def configure_otel(exporter: SpanExporter | None = None) -> TracerProvider:
+def configure_otel(
+    exporter: SpanExporter | None = None,
+    *,
+    service_name: str = DEFAULT_OTEL_SERVICE_NAME,
+    batch: bool = False,
+) -> TracerProvider:
     """配置 OTel provider；未传 exporter 时只创建 provider 不输出。"""
-    provider = TracerProvider()
+    provider = TracerProvider(
+        resource=Resource.create({"service.name": service_name})
+    )
     if exporter is not None:
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        processor = (
+            BatchSpanProcessor(exporter) if batch else SimpleSpanProcessor(exporter)
+        )
+        provider.add_span_processor(processor)
     trace.set_tracer_provider(provider)
     return provider
 
 
-def configure_production_otel(endpoint: str) -> TracerProvider:
+def configure_production_otel(
+    endpoint: str,
+    *,
+    service_name: str = DEFAULT_OTEL_SERVICE_NAME,
+    batch: bool = True,
+) -> TracerProvider:
     """生产 OTel：使用 OTLP gRPC exporter 输出到 collector。"""
-    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+    from core.errors import ComponentUnavailableError
 
-    return configure_otel(OTLPSpanExporter(endpoint=endpoint))
+    try:
+        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+            OTLPSpanExporter,
+        )
+    except ImportError as exc:  # pragma: no cover - 缺 SDK 时 fail-closed
+        raise ComponentUnavailableError(
+            "缺少 OTLP 导出器 SDK: opentelemetry.exporter.otlp.proto.grpc"
+        ) from exc
+    cleaned = endpoint.strip()
+    if not cleaned:
+        raise ComponentUnavailableError("OTEL_EXPORTER_OTLP_ENDPOINT 不能为空")
+    insecure = cleaned.startswith("http://")
+    exporter = OTLPSpanExporter(endpoint=cleaned, insecure=insecure)
+    return configure_otel(exporter, service_name=service_name, batch=batch)
+
+
+def configure_otel_from_env(
+    endpoint: str | None,
+    *,
+    service_name: str = DEFAULT_OTEL_SERVICE_NAME,
+    batch: bool = True,
+) -> TracerProvider | None:
+    """按配置启用 OTLP 导出；未配置 endpoint 时返回 None（不改变默认 provider）。
+
+    开发与生产均适用：容器 compose 默认注入 OTEL_EXPORTER_OTLP_ENDPOINT，
+    使本地全栈也能把 MCP span 真实导出到 otel-collector。
+    """
+    if endpoint is None or not str(endpoint).strip():
+        return None
+    return configure_production_otel(
+        str(endpoint), service_name=service_name, batch=batch
+    )
 
 
 class AuditTrail:

@@ -5,6 +5,7 @@ COPY pyproject.toml uv.lock README.md ./
 COPY core/ core/
 COPY adapters/ adapters/
 COPY contracts/ contracts/
+COPY config/ config/
 COPY semantics/ semantics/
 COPY evaluations/ evaluations/
 COPY third_party/MANIFEST.yaml third_party/MANIFEST.yaml
@@ -13,8 +14,21 @@ ENV PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
     UV_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ \
     UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/
 
-RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ uv \
-    && uv sync --frozen --no-dev
+RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ "uv==0.11.33" \
+    && uv sync --frozen --no-dev \
+    && uv pip install --python .venv/bin/python -i https://mirrors.aliyun.com/pypi/simple/ \
+       "opentelemetry-exporter-otlp-proto-grpc>=1.29,<2"
+
+# 本地固定 commit 的 MCP SDK（提供 mcp 模块），按 third_party/MANIFEST.yaml 从本地源码安装。
+COPY third_party/fastmcp/ third_party/fastmcp/
+RUN UV_HTTP_TIMEOUT=600 \
+    UV_DYNAMIC_VERSIONING_BYPASS=2.3.1.dev20+77001c96 \
+    uv pip install --python .venv/bin/python -i https://mirrors.aliyun.com/pypi/simple/ \
+       -e ./third_party/fastmcp
+
+# httpx 在 pyproject 中位于 dev 依赖组，但运行时检索/连接器会导入，按运行时依赖补装。
+RUN uv pip install --python .venv/bin/python -i https://mirrors.aliyun.com/pypi/simple/ \
+       "httpx>=0.28,<1"
 
 EXPOSE 8000
-CMD ["uv", "run", "uvicorn", "core.admin_api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD [".venv/bin/python", "-m", "uvicorn", "core.admin_api.app:app", "--host", "0.0.0.0", "--port", "8000"]

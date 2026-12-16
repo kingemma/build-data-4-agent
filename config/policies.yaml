@@ -3,9 +3,11 @@ policies:
   sales:read:
     - urn:metric:order_count:v1
     - urn:metric:order_amount:v1
+    - urn:metric:order_anomaly_rate:v1
     - urn:metric:event_observed:v1
   timeseries:read:
     - urn:metric:device_online_rate:v1
+    - urn:metric:device_alert_count:v1
     - urn:metric:event_observed:v1
   video:read:
     - "video:*"
@@ -13,3 +15,7 @@ policies:
   cua:read:
     - "trajectory:*"
     - urn:metric:event_observed:v1
+  admin:read:
+    - "*"
+  admin:write:
+    - "*"

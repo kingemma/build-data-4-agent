@@ -1,0 +1,46 @@
+version: "1.0.0"
+description: >-
+  指标视图与维度定义：一次定义，跨 search_context / query_timeseries / BI 看板复用。
+  视图口径（metrics / dimensions）变更必须升 view_urn 版本，禁止原地覆盖。
+
+dimensions:
+  - name: region
+    display_name: 区域
+    entity_type: order
+    source_field: region
+    kind: categorical
+    allowed_values: [华东区, 北美区]
+    description: 订单所属销售区域
+  - name: device_id
+    display_name: 设备编号
+    entity_type: device
+    source_field: device_id
+    kind: categorical
+    allowed_values: []
+    description: 监测设备唯一标识
+  - name: day
+    display_name: 按天
+    entity_type: "*"
+    source_field: event_time
+    kind: time
+    allowed_values: []
+    description: 按事件发生时间的天粒度分组
+
+views:
+  - view_urn: urn:view:sales_overview:v1
+    display_name: 销售总览
+    description: 订单量、订单金额与订单异常率
+    metrics:
+      - urn:metric:order_count:v1
+      - urn:metric:order_amount:v1
+      - urn:metric:order_anomaly_rate:v1
+    dimensions: [region, day]
+    scopes: [sales:read]
+  - view_urn: urn:view:iot_overview:v1
+    display_name: 设备总览
+    description: 设备在线率与设备告警数
+    metrics:
+      - urn:metric:device_online_rate:v1
+      - urn:metric:device_alert_count:v1
+    dimensions: [device_id, day]
+    scopes: [timeseries:read]

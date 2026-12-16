@@ -1,0 +1,25 @@
+version: "1.0.0"
+description: >
+  混合检索配置。embedding / rerank 端点通过环境变量注入
+  （PLATFORM_EMBEDDING_URL / PLATFORM_RERANK_URL，密钥用对应 *_API_KEY）；
+  未配置端点时使用离线确定性基线（local_hash 特征哈希向量 + lexical 词面重排），
+  仅用于框架与权限过滤验证，不代表语义模型质量。
+
+embedding:
+  provider: local_hash
+  model: local-hash-v1
+  dimension: 256
+  timeout_seconds: 5.0
+
+rerank:
+  provider: lexical
+  model: lexical-v1
+  timeout_seconds: 5.0
+
+hybrid:
+  keyword_weight: 0.4
+  vector_weight: 0.4
+  rerank_weight: 0.2
+  candidate_k: 50
+  top_k: 20
+  min_vector_score: 0.25

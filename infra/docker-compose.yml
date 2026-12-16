@@ -7,10 +7,42 @@ services:
       - "${ADMIN_API_PORT:-8000}:8000"
     environment:
       PYTHONUNBUFFERED: "1"
+      PLATFORM_ENV: ${PLATFORM_ENV:-development}
       PLATFORM_DATA_DIR: /data/platform
       PLATFORM_METRICS_DB: /data/platform/metrics.sqlite3
+      PLATFORM_AUDIT_DATABASE_URL: ${PLATFORM_AUDIT_DATABASE_URL:-sqlite+aiosqlite:////data/platform/audit.db}
+      PLATFORM_KAFKA_BOOTSTRAP: ${PLATFORM_KAFKA_BOOTSTRAP:-kafka:9092}
+      PLATFORM_MINIO_ENDPOINT: ${PLATFORM_MINIO_ENDPOINT:-minio:9000}
+      PLATFORM_MINIO_ACCESS_KEY: ${PLATFORM_MINIO_ACCESS_KEY:-minio}
+      PLATFORM_MINIO_SECRET_KEY: ${PLATFORM_MINIO_SECRET_KEY:-minio12345}
+      PLATFORM_QDRANT_URL: ${PLATFORM_QDRANT_URL:-http://qdrant:6333}
+      PLATFORM_GRAPHITI_URL: ${PLATFORM_GRAPHITI_URL:-http://graphiti:8000}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4317}
+      PLATFORM_OIDC_ISSUER: ${PLATFORM_OIDC_ISSUER:-}
+      PLATFORM_OIDC_AUDIENCE: ${PLATFORM_OIDC_AUDIENCE:-}
+      PLATFORM_OIDC_ALGORITHMS: ${PLATFORM_OIDC_ALGORITHMS:-RS256}
+      PLATFORM_OIDC_JWKS_URL: ${PLATFORM_OIDC_JWKS_URL:-}
+      PLATFORM_OIDC_CLIENT_SECRET: ${PLATFORM_OIDC_CLIENT_SECRET:-}
+      PLATFORM_OIDC_SCOPE_CLAIM: ${PLATFORM_OIDC_SCOPE_CLAIM:-scope}
+      PLATFORM_OIDC_TENANT_CLAIM: ${PLATFORM_OIDC_TENANT_CLAIM:-tenant}
+      PLATFORM_OIDC_DEFAULT_TENANT: ${PLATFORM_OIDC_DEFAULT_TENANT:-}
     volumes:
       - platform-data:/data/platform
+    depends_on:
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
 
   web:
     build:
@@ -27,16 +59,111 @@ services:
     ports:
       - "${WEB_PORT:-5173}:80"
     depends_on:
-      - admin-api
+      admin-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   otel-collector:
-    image: otel/opentelemetry-collector:${OTEL_COLLECTOR_IMAGE_TAG:-0.115.0}
+    image: docker.1ms.run/otel/opentelemetry-collector:${OTEL_COLLECTOR_IMAGE_TAG:-0.115.0}
     build:
       context: .
       dockerfile: Dockerfile.otel
     command: ["--config=/etc/otel-config.yaml"]
+    environment:
+      OTEL_BACKEND_ENDPOINT: ${OTEL_BACKEND_ENDPOINT:-http://tempo:4318}
+    ports:
+      - "4317:4317"
+      - "4318:4318"
     volumes:
       - ./otel-config.yaml:/etc/otel-config.yaml:ro
 
+  # 生产拓扑（docker compose --profile production up）：首次联网准备镜像后可离线运行。
+  kafka:
+    image: docker.1ms.run/apache/kafka:3.9.0
+    profiles: ["production"]
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  minio:
+    image: docker.1ms.run/minio/minio:RELEASE.2024-12-18T13-15-44Z
+    profiles: ["production"]
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${PLATFORM_MINIO_ACCESS_KEY:-minio}
+      MINIO_ROOT_PASSWORD: ${PLATFORM_MINIO_SECRET_KEY:-minio12345}
+    volumes:
+      - minio-data:/data
+
+  qdrant:
+    image: docker.1ms.run/qdrant/qdrant:v1.12.1
+    profiles: ["production"]
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+  graphiti:
+    image: build-data-4-agent/graphiti:local
+    pull_policy: never
+    profiles: ["production"]
+    build:
+      context: ../third_party/graphiti
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8000"
+    environment:
+      OPENAI_API_KEY: ${PLATFORM_GRAPHITI_LLM_API_KEY:-}
+      FALKORDB_HOST: falkordb
+      FALKORDB_PORT: "6379"
+    depends_on:
+      - falkordb
+
+  falkordb:
+    image: docker.1ms.run/falkordb/falkordb:v4.0.5
+    profiles: ["production"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - falkordb-data:/data
+
+  tempo:
+    image: docker.1ms.run/grafana/tempo:2.6.1
+    profiles: ["production"]
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    ports:
+      - "3200:3200"
+      - "4319:4318"
+    volumes:
+      - ./tempo-config.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
 volumes:
   platform-data:
+  kafka-data:
+  minio-data:
+  qdrant-data:
+  falkordb-data:
+  tempo-data:

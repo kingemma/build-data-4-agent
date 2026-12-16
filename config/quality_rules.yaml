@@ -1,0 +1,106 @@
+# 数据质量规则（声明式，纳入 Git 版本管理）。
+# 规则通过 PUT/POST /api/v1/quality/rules 原子写回；口径变更保留历史版本号。
+# 五类规则：completeness / freshness / uniqueness / validity / consistency。
+
+version: "1.0.0"
+# 质量运行产出的 quality fact 默认有效期（分钟）；过期 fact 不再返回给 Agent。
+fact_validity_minutes: 1440
+
+drift:
+  default_methods: [ks, psi, wasserstein, chi_square, js]
+  ks: 0.2
+  psi: 0.2
+  wasserstein: 0.1
+  chi_square_p: 0.05
+  js: 0.1
+  severity: warning
+  auto_alert: true
+
+rules:
+  - rule_id: qr-orders-amount-completeness
+    name: 订单金额完整性
+    description: 订单事件必须包含非空 amount 字段；失败时阻断该批事件进入上下文。
+    type: completeness
+    severity: critical
+    blocking: true
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: order
+    params:
+      field: amount
+      min_ratio: 1.0
+    tags: [orders, completeness]
+
+  - rule_id: qr-orders-freshness
+    name: 订单数据新鲜度
+    description: 最近一条订单事件距 as_of 不得超过 365 天。
+    type: freshness
+    severity: warning
+    blocking: false
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: order
+    params:
+      max_age_minutes: 525600
+    tags: [orders, freshness]
+
+  - rule_id: qr-orders-orderid-uniqueness
+    name: 订单号唯一性
+    description: 同一租户内订单号不得重复。
+    type: uniqueness
+    severity: warning
+    blocking: false
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: order
+    params:
+      fields: [order_id]
+      max_duplicate_ratio: 0.0
+    tags: [orders, uniqueness]
+
+  - rule_id: qr-orders-region-validity
+    name: 订单区域有效性
+    description: 订单 region 必须属于已登记区域枚举。
+    type: validity
+    severity: warning
+    blocking: false
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: order
+    params:
+      field: region
+      allowed_values: [华东区, 北美区]
+      max_invalid_ratio: 0.0
+    tags: [orders, validity]
+
+  - rule_id: qr-orders-anomaly-consistency
+    name: 异常订单金额一致性
+    description: is_anomaly=true 的订单金额必须不超过 1000。
+    type: consistency
+    severity: warning
+    blocking: false
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: order
+    params:
+      left_field: amount
+      operator: lte
+      right_value: 1000
+      when_field: is_anomaly
+      when_value: true
+      max_invalid_ratio: 0.0
+    tags: [orders, consistency]
+
+  - rule_id: qr-device-alertid-completeness
+    name: 设备告警标识完整性
+    description: 设备事件必须包含 alert_id。
+    type: completeness
+    severity: warning
+    blocking: false
+    target:
+      source_id: "airbyte:salesforce:orders"
+      entity_type: device
+    params:
+      field: alert_id
+      min_ratio: 1.0
+    tags: [devices, completeness]

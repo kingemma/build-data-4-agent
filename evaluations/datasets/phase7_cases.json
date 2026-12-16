@@ -1,0 +1,40 @@
+{
+  "as_of": "2026-12-15T00:00:00Z",
+  "question": "各区域订单金额",
+  "question_kpi": "订单量",
+  "dimensions_trend": ["day"],
+  "expected_region_values": [15500.0, 21800.0],
+  "drill_dimension": "day",
+  "drill_row": {"region": "华东区"},
+  "expected_drill_value": 21800.0,
+  "expected_drill_day": "2026-12-01",
+  "limits": {"default": 100, "override": 1},
+  "admin_api": {
+    "sales_token": "token-sales-read",
+    "admin_token": "token-admin",
+    "denied_token": "token-no-scope",
+    "beta_token": "token-beta"
+  },
+  "frontend_markers": [
+    "askBi",
+    "drillBi",
+    "getBiQueries",
+    "getBiDashboards",
+    "createBiDashboard",
+    "updateBiDashboard",
+    "deleteBiDashboard",
+    "refreshBiDashboard"
+  ],
+  "view_markers": ["问数分析", "查询历史", "仪表盘", "下钻", "可解释计划"],
+  "compose_services": [
+    "admin-api",
+    "web",
+    "otel-collector",
+    "kafka",
+    "minio",
+    "qdrant",
+    "graphiti",
+    "falkordb",
+    "tempo"
+  ]
+}

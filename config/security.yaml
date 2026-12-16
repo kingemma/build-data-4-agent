@@ -1,0 +1,28 @@
+# 安全加固配置（声明式，纳入 Git 版本管理；缺失或非法 fail-closed）。
+version: "1.0.0"
+
+security:
+  # 三要素熔断：权限拒绝 / 注入命中 / 预算超限，窗口内达到阈值即熔断该 (tenant, workspace)。
+  circuit_breaker:
+    permission_denied_threshold: 3
+    injection_threshold: 1
+    budget_threshold: 2
+    window_minutes: 60
+
+  # AST LIMIT 护栏：LIMIT 必须存在且为末节点，参数必须在 (0, max_limit]。
+  ast:
+    max_limit: 1000
+    max_joins: 5
+    max_filters: 20
+    max_nodes: 50
+
+  # HITL：这些动作必须经人工审批后才能执行。
+  hitl:
+    require_approval_actions:
+      - quality_rule_upsert
+      - pipeline_run
+
+  # 双引擎注入检测：规则/编码引擎 + 结构化指令边界引擎，命中即阻断。
+  dual_engine:
+    block_on_detection: true
+    max_scan_chars: 200000

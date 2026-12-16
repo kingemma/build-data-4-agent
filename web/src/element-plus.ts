@@ -14,6 +14,8 @@ import {
   ElForm,
   ElFormItem,
   ElInput,
+  ElInputNumber,
+  ElLoading,
   ElMain,
   ElMenu,
   ElMenuItem,
@@ -41,6 +43,8 @@ import 'element-plus/es/components/empty/style/css'
 import 'element-plus/es/components/form/style/css'
 import 'element-plus/es/components/form-item/style/css'
 import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/input-number/style/css'
+import 'element-plus/es/components/loading/style/css'
 import 'element-plus/es/components/main/style/css'
 import 'element-plus/es/components/menu/style/css'
 import 'element-plus/es/components/menu-item/style/css'
@@ -58,7 +62,7 @@ import 'element-plus/es/components/message-box/style/css'
 
 const components = [
   ElAlert, ElAside, ElButton, ElCard, ElCol, ElContainer, ElDialog,
-  ElDrawer, ElEmpty, ElForm, ElFormItem, ElInput, ElMain, ElMenu,
+  ElDrawer, ElEmpty, ElForm, ElFormItem, ElInput, ElInputNumber, ElLoading, ElMain, ElMenu,
   ElMenuItem, ElOption, ElRow, ElSelect, ElSkeleton, ElTabPane,
   ElTable, ElTableColumn, ElTabs, ElTag,
 ]

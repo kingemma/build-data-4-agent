@@ -34,8 +34,10 @@ from core.errors import (
     AdapterError,
     FatalAdapterError,
     FactNotFoundError,
+    InjectionBlockedError,
     PermissionDeniedError,
     PlatformError,
+    QualityBlockedError,
 )
 from core.governance.audit import AuditTrail
 from core.governance.evaluation_metrics import MetricsRegistry
@@ -50,7 +52,14 @@ from core.governance.trace_feedback import (
 from core.identity import Identity
 from core.models import HealthStatus, SourceType, UnifiedEvent, new_ulid
 from core.normalization.event_store import EventStore
+from core.quality import QualityService
+from core.retrieval.hybrid import HybridRetriever
+from core.retrieval.models import RetrievalDocument, RetrievalHit
+from core.retrieval.runtime import build_hybrid_retriever
+from core.semantic_layer.compiler import IntentPlan, SemanticPlanStore
 from core.semantic_layer.resolver import SemanticResolver
+from core.security.config import SecuritySettings, SecurityStore
+from core.security.dual_engine import DualEngineGuard
 from core.temporal_memory.protocol import TemporalMemory, TemporalRecord
 
 
@@ -80,6 +89,11 @@ class GatewayService:
         metrics_registry: MetricsRegistry,
         health: AdapterHealthRegistry | None = None,
         auth_refresh: AuthRefreshRegistry | None = None,
+        plan_store: SemanticPlanStore | None = None,
+        retriever: HybridRetriever | None = None,
+        quality: QualityService | None = None,
+        security_settings: SecuritySettings | None = None,
+        dual_engine_guard: DualEngineGuard | None = None,
     ) -> None:
         self._store = event_store
         self._permissions = permissions
@@ -89,10 +103,27 @@ class GatewayService:
         self._video_compressor = video_compressor
         self._trajectory_compressor = trajectory_compressor
         self._injection_guard = injection_guard
+        if security_settings is None:
+            security_settings = SecurityStore().load_settings()
+        self._dual_engine_guard = dual_engine_guard or DualEngineGuard(
+            max_scan_chars=security_settings.dual_engine.max_scan_chars
+        )
+        self._dual_engine_block = security_settings.dual_engine.block_on_detection
         self._trace_feedback = trace_feedback
         self._metrics = metrics_registry
         self._health = health or AdapterHealthRegistry()
         self._auth_refresh = auth_refresh or AuthRefreshRegistry()
+        self._plan_store = plan_store or SemanticPlanStore()
+        self._retriever = retriever or build_hybrid_retriever()
+        if quality is None:
+            quality = QualityService(
+                event_store=self._store,
+                payload_store=self._resolver.payload_store,
+                audit=self._audit,
+                asset_catalog=getattr(self._permissions, "asset_catalog", None),
+                data_policy_store=getattr(self._permissions, "data_policy_store", None),
+            )
+        self._quality = quality
         self._trace_steps: dict[str, int] = {}
 
     async def initialize(self) -> None:
@@ -116,13 +147,17 @@ class GatewayService:
                 events = await retry_with_backoff(
                     collect, refresh_auth=self._auth_refresh.refresh
                 )
+            pending_documents: dict[str, list[RetrievalDocument]] = {}
             for event in events:
                 validate(event.model_dump(mode="json"), "unified_event.schema.json")
                 await self._store.append(event)
                 try:
-                    payload = await self._resolver.payload_store.load(event.payload_ref)
+                    payload: dict[str, Any] | None = await self._resolver.payload_store.load(
+                        event.payload_ref
+                    )
                     text = json.dumps(payload, ensure_ascii=False)
                 except KeyError:
+                    payload = None
                     text = event.payload_ref
                 await self._temporal_memory.add(
                     TemporalRecord(
@@ -137,6 +172,11 @@ class GatewayService:
                         source_event_ids=[event.event_id],
                     )
                 )
+                pending_documents.setdefault(event.acl.tenant, []).append(
+                    self._build_retrieval_document(event, payload)
+                )
+            for tenant, documents in pending_documents.items():
+                await self._retriever.index_documents(tenant, documents)
             self._health.mark(source_id, HealthStatus.OK)
             return len(events)
         except AdapterError as exc:
@@ -173,10 +213,18 @@ class GatewayService:
     async def _visible_events(
         self, identity: Identity, query: str, as_of: datetime | None
     ) -> list[UnifiedEvent]:
+        events, _ = await self._visible_events_with_blocks(identity, query, as_of)
+        return events
+
+    async def _visible_events_with_blocks(
+        self, identity: Identity, query: str, as_of: datetime | None
+    ) -> tuple[list[UnifiedEvent], list[Any]]:
         events = await self._store.search(
             tenant=identity.tenant, query=query, as_of=as_of, limit=1000
         )
+        blocks = self._quality.active_blocks(identity.tenant)
         visible: list[UnifiedEvent] = []
+        blocked_blocks: list[Any] = []
         for event in events:
             if not self._permissions.can_read_event(identity, event):
                 self._record_policy_decision(
@@ -188,20 +236,229 @@ class GatewayService:
                 payload = await self._resolver.payload_store.load(event.payload_ref)
             except KeyError:
                 payload = None
-            if self._permissions.can_read_payload(identity, payload):
-                visible.append(event)
-            else:
+            if not self._permissions.can_read_payload(identity, payload):
                 self._record_policy_decision(
                     kind="row", decision="deny", target=event.payload_schema,
                     reason="行策略不可见",
                 )
-        return visible
+                continue
+            block = self._quality.matching_block(identity.tenant, event, blocks)
+            if block is not None:
+                blocked_blocks.append(block)
+                self._record_policy_decision(
+                    kind="row", decision="deny", target=event.event_id,
+                    reason=f"质量规则阻断: {block.rule_id or '-'}",
+                )
+                continue
+            visible.append(event)
+        return visible, blocked_blocks
+
+    @staticmethod
+    def _raise_quality_blocked(blocks: list[Any], context: str) -> None:
+        rule_ids = sorted({block.rule_id for block in blocks if block.rule_id})
+        raise QualityBlockedError(
+            f"{context}被质量规则阻断: {', '.join(rule_ids) or '未知规则'}",
+            rule_ids=rule_ids,
+        )
+
+    def _ensure_events_not_blocked(
+        self, identity: Identity, events: list[UnifiedEvent]
+    ) -> None:
+        if not events:
+            return
+        blocks = self._quality.active_blocks(identity.tenant)
+        matched: list[Any] = []
+        for event in events:
+            block = self._quality.matching_block(identity.tenant, event, blocks)
+            if block is not None:
+                matched.append(block)
+                self._record_policy_decision(
+                    kind="row", decision="deny", target=event.event_id,
+                    reason=f"质量规则阻断: {block.rule_id or '-'}",
+                )
+        if matched:
+            self._raise_quality_blocked(matched, "fact ")
+
+    @staticmethod
+    def _quality_fact_chain(record: Any) -> list[dict[str, Any]]:
+        fact = record.fact
+        chain: list[dict[str, Any]] = [
+            {"node": "fact", "id": fact.fact_id, "metric_urn": fact.metric_urn},
+            {"node": "quality_rule", "id": record.rule_id or "unknown"},
+            {"node": "quality_run", "id": record.run_id or "unknown"},
+        ]
+        if record.target.asset_ref:
+            chain.append({"node": "asset", "id": record.target.asset_ref})
+        if record.target.source_id:
+            chain.append({"node": "source", "id": record.target.source_id})
+        chain.append(
+            {
+                "node": "target",
+                "id": record.target.label,
+                "entity_type": record.target.entity_type,
+            }
+        )
+        return chain
+
+    def _quality_fact_payload(self, record: Any) -> dict[str, Any]:
+        fact = record.fact
+        return {
+            "fact": fact.model_dump(mode="json"),
+            "lineage": {
+                "fact_id": fact.fact_id,
+                "chain": self._quality_fact_chain(record),
+            },
+            "field_mappings": [],
+            "quality": {
+                "rule_id": record.rule_id,
+                "run_id": record.run_id,
+                "status": record.status,
+                "target": record.target.model_dump(mode="json"),
+                "metrics": record.metrics,
+            },
+            "trust_boundary": "untrusted_external_data",
+        }
+
+    # ---- 阶段 3：混合检索（tenant + ACL 前置过滤，后再关键词/向量/重排融合） ----
+
+    @staticmethod
+    def _retrieval_text(event: UnifiedEvent, payload: dict[str, Any] | None) -> str:
+        payload_text = (
+            json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            if payload is not None
+            else event.payload_ref
+        )
+        parts = [
+            event.source_id,
+            event.entity_ref.type,
+            event.entity_ref.id,
+            " ".join(event.semantic_tags),
+            payload_text,
+        ]
+        return " ".join(part for part in parts if part)
+
+    def _build_retrieval_document(
+        self, event: UnifiedEvent, payload: dict[str, Any] | None
+    ) -> RetrievalDocument:
+        return RetrievalDocument(
+            doc_id=event.event_id,
+            tenant=event.acl.tenant,
+            scopes=list(event.acl.scopes),
+            text=self._retrieval_text(event, payload),
+            source_id=event.source_id,
+            source_type=event.source_type.value,
+            entity_type=event.entity_ref.type,
+            entity_id=event.entity_ref.id,
+            semantic_tags=list(event.semantic_tags),
+            event_time=event.event_time,
+            payload_ref=event.payload_ref,
+            payload_schema=event.payload_schema,
+        )
+
+    async def _retrieve_visible_events(
+        self, identity: Identity, query: str, as_of: datetime | None,
+        *, limit: int | None = None,
+    ) -> tuple[list[UnifiedEvent], list[RetrievalHit], dict[str, int]]:
+        """先在租户内做事件 ACL + 行策略前置过滤，再对可见文档做混合检索与重排。"""
+        from opentelemetry import trace
+
+        from core.retrieval.providers import lexical_similarity
+
+        tracer = trace.get_tracer("domain-data-platform.storage")
+        with tracer.start_as_current_span(
+            "storage.event_store.search",
+            attributes={"storage.tenant": identity.tenant, "storage.query": query[:100]},
+        ):
+            candidates = await self._store.search(
+                tenant=identity.tenant, query="", as_of=as_of, limit=10000
+            )
+        visible_entries: list[tuple[UnifiedEvent, dict[str, Any] | None]] = []
+        denied_scope = 0
+        denied_row = 0
+        blocked_matches: list[Any] = []
+        blocks = self._quality.active_blocks(identity.tenant)
+        lowered_query = query.strip()
+        for event in candidates:
+            if not self._permissions.can_read_event(identity, event):
+                denied_scope += 1
+                if lowered_query and lexical_similarity(
+                    lowered_query, self._retrieval_text(event, None)
+                ) > 0:
+                    self._record_policy_decision(
+                        kind="row", decision="deny", target=event.event_id,
+                        reason="事件 ACL 不可见",
+                    )
+                continue
+            try:
+                payload = await self._resolver.payload_store.load(event.payload_ref)
+            except KeyError:
+                payload = None
+            if not self._permissions.can_read_payload(identity, payload):
+                denied_row += 1
+                if lowered_query and lexical_similarity(
+                    lowered_query, self._retrieval_text(event, payload)
+                ) > 0:
+                    self._record_policy_decision(
+                        kind="row", decision="deny", target=event.payload_schema,
+                        reason="行策略不可见",
+                    )
+                continue
+            block = self._quality.matching_block(identity.tenant, event, blocks)
+            if block is not None:
+                if not lowered_query or lexical_similarity(
+                    lowered_query, self._retrieval_text(event, payload)
+                ) > 0:
+                    blocked_matches.append(block)
+                    self._record_policy_decision(
+                        kind="row", decision="deny", target=event.event_id,
+                        reason=f"质量规则阻断: {block.rule_id or '-'}",
+                    )
+                continue
+            visible_entries.append((event, payload))
+        documents = [
+            self._build_retrieval_document(event, payload)
+            for event, payload in visible_entries
+        ]
+        hits = await self._retriever.rank_documents(
+            query,
+            documents,
+            tenant=identity.tenant,
+            allowed_scopes=set(identity.scopes),
+            as_of=as_of,
+            limit=limit,
+        )
+        event_map = {event.event_id: event for event, _ in visible_entries}
+        selected_events: list[UnifiedEvent] = []
+        selected_hits: list[RetrievalHit] = []
+        for hit in hits:
+            event = event_map.get(hit.doc_id)
+            if event is None:
+                continue
+            selected_events.append(event)
+            selected_hits.append(hit)
+        if not selected_events and blocked_matches:
+            self._raise_quality_blocked(blocked_matches, f"查询「{query}」")
+        counts = {
+            "visible_candidates": len(visible_entries),
+            "hits": len(selected_hits),
+            "denied_scope": denied_scope,
+            "denied_row": denied_row,
+            "blocked_quality": len(blocked_matches),
+        }
+        return selected_events, selected_hits, counts
 
     async def _event_by_fact_id(self, identity: Identity, fact_id: str) -> UnifiedEvent:
         event_id = fact_id.removeprefix("fact-")
         events = await self._store.get_by_ids(tenant=identity.tenant, event_ids=[event_id])
         if not events or not self._permissions.can_read_event(identity, events[0]):
             raise FactNotFoundError(fact_id)
+        block = self._quality.matching_block(identity.tenant, events[0])
+        if block is not None:
+            self._record_policy_decision(
+                kind="row", decision="deny", target=events[0].event_id,
+                reason=f"质量规则阻断: {block.rule_id or '-'}",
+            )
+            self._raise_quality_blocked([block], f"fact {fact_id} ")
         return events[0]
 
     async def _execute(
@@ -237,6 +494,25 @@ class GatewayService:
             ) as span:
                 try:
                     self._permissions.authorize_identity(identity, tool_name)
+                    param_scan = self._dual_engine_guard.scan(param_summary)
+                    if param_scan.flagged:
+                        span.set_attribute("mcp.injection_detected", True)
+                        span.set_attribute(
+                            "mcp.injection_reasons", str(param_scan.reasons)[:512]
+                        )
+                        policy_decisions.append(
+                            PolicyDecision(
+                                kind="injection", decision="deny", target="params",
+                                reason=";".join(param_scan.reasons),
+                            )
+                        )
+                        if self._dual_engine_block:
+                            raise InjectionBlockedError(
+                                "双引擎注入检测命中（参数），已阻断: "
+                                + ", ".join(param_scan.reasons),
+                                reasons=param_scan.reasons,
+                            )
+                        injection_reasons = list(param_scan.reasons)
                     with mask_scope(identity):
                         result, provenance_ids = await operation(identity)
                         masked = masked_columns()
@@ -247,9 +523,31 @@ class GatewayService:
                                 reason="列脱敏",
                             )
                         )
-                    decision = "allow"
-                    span.set_attribute("mcp.provenance_count", len(provenance_ids))
-                    sanitized, injection_reasons = self._injection_guard.sanitize_json(result)
+                    sanitized, result_injection = self._injection_guard.sanitize_json(result)
+                    injection_reasons = sorted(
+                        set(injection_reasons) | set(result_injection)
+                    )
+                    result_scan = self._dual_engine_guard.scan(result)
+                    if result_scan.flagged:
+                        injection_reasons = sorted(
+                            set(injection_reasons) | set(result_scan.reasons)
+                        )
+                        if self._dual_engine_block:
+                            span.set_attribute("mcp.injection_detected", True)
+                            span.set_attribute(
+                                "mcp.injection_reasons", str(injection_reasons)[:512]
+                            )
+                            policy_decisions.append(
+                                PolicyDecision(
+                                    kind="injection", decision="deny", target="result",
+                                    reason=";".join(injection_reasons),
+                                )
+                            )
+                            raise InjectionBlockedError(
+                                "双引擎注入检测命中（返回），已阻断: "
+                                + ", ".join(injection_reasons),
+                                reasons=injection_reasons,
+                            )
                     if injection_reasons:
                         span.set_attribute("mcp.injection_detected", True)
                         span.set_attribute("mcp.injection_reasons", str(injection_reasons)[:512])
@@ -259,6 +557,8 @@ class GatewayService:
                                 reason=";".join(injection_reasons),
                             )
                         )
+                    decision = "allow"
+                    span.set_attribute("mcp.provenance_count", len(provenance_ids))
                     await self._trace_feedback.record(
                         AgentTrace(
                             subject=identity.subject,
@@ -470,13 +770,21 @@ class GatewayService:
                     continue
             events = await self._visible_events(identity, "", None)
             sources = sorted({event.source_id for event in events})
+            repository = self._resolver.repository
             return {
                 "tenant": identity.tenant,
                 "tools": allowed_tools,
                 "sources": sources,
                 "metrics": [
-                    metric.metric_urn for metric in self._resolver.repository.core_metrics
+                    metric.metric_urn for metric in repository.core_metrics
                 ],
+                "views": [
+                    view.view_urn
+                    for view in repository.views
+                    if not view.scopes or set(view.scopes) & set(identity.scopes)
+                ],
+                "dimensions": [dimension.name for dimension in repository.dimensions],
+                "ontology_version": repository.ontology.version,
                 "trust_boundary": "untrusted_external_data",
             }, []
 
@@ -494,7 +802,9 @@ class GatewayService:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
             if token_budget <= 0:
                 raise PlatformError("token_budget 必须为正整数", code="INVALID_PARAMETER")
-            events = await self._visible_events(identity, query, effective_as_of)
+            events, _, _ = await self._retrieve_visible_events(
+                identity, query, effective_as_of
+            )
             hit_sources = {event.source_id for event in events}
             degraded = [
                 source for source in self._health.degraded_sources()
@@ -587,10 +897,14 @@ class GatewayService:
 
     async def get_fact(self, fact_id: str, auth_token: str | None = None) -> dict[str, Any]:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
+            if fact_id.startswith("qfact-"):
+                record = self._quality.get_quality_fact(identity.tenant, fact_id)
+                return self._quality_fact_payload(record), list(record.fact.provenance)
             resolved = self._resolver.get(fact_id)
             if resolved is None:
                 event = await self._event_by_fact_id(identity, fact_id)
                 resolved = (await self._resolver.resolve([event], "", event.event_time))[0]
+            self._ensure_events_not_blocked(identity, resolved.events)
             if not self._permissions.can_read_mappings(identity, resolved.mappings):
                 raise PermissionDeniedError(f"列策略不可见: {fact_id}")
             payload = {
@@ -607,6 +921,20 @@ class GatewayService:
 
     async def explain_provenance(self, fact_id: str, auth_token: str | None = None) -> dict[str, Any]:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
+            if fact_id.startswith("qfact-"):
+                record = self._quality.get_quality_fact(identity.tenant, fact_id)
+                return {
+                    "fact_id": fact_id,
+                    "chain": self._quality_fact_chain(record),
+                    "quality": {
+                        "rule_id": record.rule_id,
+                        "run_id": record.run_id,
+                        "status": record.status,
+                        "metrics": record.metrics,
+                    },
+                    "valid_from": record.fact.valid_from.isoformat(),
+                    "valid_to": record.fact.valid_to.isoformat(),
+                }, list(record.fact.provenance)
             resolved = self._resolver.get(fact_id)
             if resolved is not None and not self._permissions.can_read_mappings(
                 identity, resolved.mappings
@@ -622,6 +950,7 @@ class GatewayService:
                 ]
                 return {"fact_id": fact_id, "chain": chain}, [event.event_id]
 
+            self._ensure_events_not_blocked(identity, resolved.events)
             chain: list[dict[str, Any]] = [
                 {"node": "fact", "id": fact_id, "metric_urn": resolved.metric.metric_urn},
                 {"node": "metric_definition", "id": resolved.metric.metric_urn,
@@ -676,10 +1005,22 @@ class GatewayService:
         time_window = TimeWindow.model_validate(window)
         if granularity not in {"hour", "day"}:
             raise PlatformError("granularity 仅支持 hour / day", code="INVALID_PARAMETER")
+        metric = self._resolver.repository.metric(metric_urn)
+        if metric is None:
+            raise PlatformError(f"未知指标: {metric_urn}", code="UNKNOWN_METRIC")
+        if entity_ref.get("type") != metric.entity_type:
+            raise PlatformError(
+                "metric_urn 与 entity_ref 实体类型不一致",
+                code="METRIC_ENTITY_MISMATCH",
+            )
 
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
             query = entity_ref.get("id", "")
-            events = await self._visible_events(identity, query, time_window.end)
+            events, blocked = await self._visible_events_with_blocks(
+                identity, query, time_window.end
+            )
+            if not events and blocked:
+                self._raise_quality_blocked(blocked, "时间序列查询")
             selected = [
                 event for event in events
                 if event.entity_ref.model_dump() == entity_ref
@@ -772,7 +1113,11 @@ class GatewayService:
         granularity: str | None = None,
     ) -> dict[str, Any]:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
-            candidates = await self._visible_events(identity, video_ref, None)
+            candidates, blocked = await self._visible_events_with_blocks(
+                identity, video_ref, None
+            )
+            if not candidates and blocked:
+                self._raise_quality_blocked(blocked, "视频查询")
             selected: list[UnifiedEvent] = []
             for event in candidates:
                 if event.source_type != SourceType.VIDEO:
@@ -804,7 +1149,11 @@ class GatewayService:
         step_range: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         async def operation(identity: Identity) -> tuple[dict[str, Any], list[str]]:
-            candidates = await self._visible_events(identity, trace_id, None)
+            candidates, blocked = await self._visible_events_with_blocks(
+                identity, trace_id, None
+            )
+            if not candidates and blocked:
+                self._raise_quality_blocked(blocked, "轨迹查询")
             selected: list[UnifiedEvent] = []
             for event in candidates:
                 if event.source_type != SourceType.COMPUTER_USE:
@@ -833,3 +1182,366 @@ class GatewayService:
         return await self._execute(
             "replay_trajectory", auth_token, {"trace_id": trace_id}, operation
         )
+
+    # ---- 阶段 3：混合检索诊断 / 重索引（Admin 内部能力，不新增 MCP 工具） ----
+
+    async def retrieval_status(self, auth_token: str | None = None) -> dict[str, Any]:
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        events = await self._store.search(
+            tenant=identity.tenant, query="", as_of=None, limit=10000
+        )
+        return {
+            "tenant": identity.tenant,
+            "event_count": len(events),
+            **self._retriever.status(tenant=identity.tenant),
+            "permission_prefilter": (
+                "tenant+scopes+as_of+row_policy before scoring/rerank"
+            ),
+        }
+
+    async def retrieval_search(
+        self,
+        query: str,
+        auth_token: str | None = None,
+        *,
+        as_of: datetime | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        try:
+            if "admin:read" not in identity.scopes:
+                self._permissions.authorize_identity(identity, "search_context")
+            if not query.strip():
+                raise PlatformError("query 不能为空", code="INVALID_PARAMETER")
+            if limit is not None and (limit <= 0 or limit > 200):
+                raise PlatformError(
+                    "limit 必须在 1..200", code="INVALID_PARAMETER"
+                )
+            _events, hits, counts = await self._retrieve_visible_events(
+                identity, query, as_of, limit=limit
+            )
+        except PlatformError as exc:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="retrieval_search", param_summary={"query": query[:200]},
+                decision="deny", reason=exc.message, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise
+        await self._write_audit(
+            subject=identity.subject, tenant=identity.tenant,
+            tool="retrieval_search",
+            param_summary={
+                "query": query[:200],
+                "as_of": as_of.isoformat() if as_of else None,
+                "limit": limit,
+            },
+            decision="allow", reason="",
+            provenance_ids=[hit.doc_id for hit in hits],
+            duration_ms=self._elapsed_ms(started),
+        )
+        return {
+            "query": query,
+            "as_of": as_of.isoformat() if as_of else None,
+            "tenant": identity.tenant,
+            "retrieval": self._retriever.describe(),
+            "hits": [hit.model_dump(mode="json") for hit in hits],
+            "counts": counts,
+            "trust_boundary": "untrusted_external_data",
+        }
+
+    async def retrieval_reindex(self, auth_token: str | None = None) -> dict[str, Any]:
+        started = time.perf_counter()
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        try:
+            if "admin:write" not in identity.scopes:
+                raise PermissionDeniedError("重索引需要 admin:write scope")
+            events = await self._store.search(
+                tenant=identity.tenant, query="", as_of=None, limit=10000
+            )
+            documents: list[RetrievalDocument] = []
+            for event in events:
+                try:
+                    payload: dict[str, Any] | None = (
+                        await self._resolver.payload_store.load(event.payload_ref)
+                    )
+                except KeyError:
+                    payload = None
+                documents.append(self._build_retrieval_document(event, payload))
+            self._retriever.index.clear(identity.tenant)
+            await self._retriever.index_documents(identity.tenant, documents)
+        except PlatformError as exc:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="retrieval_reindex", param_summary={},
+                decision="deny", reason=exc.message, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise
+        await self._write_audit(
+            subject=identity.subject, tenant=identity.tenant,
+            tool="retrieval_reindex", param_summary={"documents": len(documents)},
+            decision="allow", reason="",
+            provenance_ids=[document.doc_id for document in documents],
+            duration_ms=self._elapsed_ms(started),
+        )
+        return {
+            "tenant": identity.tenant,
+            "indexed": len(documents),
+            "index": self._retriever.index.stats(tenant=identity.tenant),
+            "retrieval": self._retriever.describe(),
+        }
+
+    # ---- 阶段 2：确定性语义编译 / 受控执行 / 计划回放（Admin 内部能力，不新增 MCP 工具） ----
+
+    def _semantic_dimension_documents(self, plan: IntentPlan) -> list[dict[str, Any]]:
+        return [
+            dimension.model_dump(mode="json")
+            for dimension in self._resolver.repository.dimensions
+            if dimension.name in plan.dimensions
+        ]
+
+    def _semantic_views(self, plan: IntentPlan) -> list[dict[str, Any]]:
+        wanted = set(plan.views)
+        return [
+            view.model_dump(mode="json")
+            for view in self._resolver.repository.views
+            if view.view_urn in wanted
+        ]
+
+    async def compile_semantic_query(
+        self,
+        query: str,
+        auth_token: str | None = None,
+        *,
+        as_of: datetime | None = None,
+        dimensions: list[str] | None = None,
+        filters: list[Any] | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        try:
+            plan = self._resolver.compiler.compile(
+                query,
+                as_of=as_of,
+                scopes=set(identity.scopes),
+                dimensions=dimensions,
+                filters=filters,
+                limit=limit,
+            )
+        except PlatformError as exc:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="semantic_compile", param_summary={"query": query[:200]},
+                decision="deny", reason=exc.message, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise
+        self._plan_store.save(plan, tenant=identity.tenant, subject=identity.subject)
+        await self._write_audit(
+            subject=identity.subject, tenant=identity.tenant,
+            tool="semantic_compile", param_summary={"query": query[:200]},
+            decision="allow", reason="", provenance_ids=[],
+            duration_ms=self._elapsed_ms(started),
+        )
+        return {
+            "plan": plan.model_dump(mode="json"),
+            "views": self._semantic_views(plan),
+            "dimensions": self._semantic_dimension_documents(plan),
+        }
+
+    async def _run_semantic_plan(
+        self,
+        identity: Identity,
+        plan: IntentPlan,
+        *,
+        tool: str,
+        query: str,
+        started: float,
+    ) -> dict[str, Any]:
+        repository = self._resolver.repository
+        param_summary = {"query": query[:200], "plan_id": plan.plan_id}
+        if not self._permissions.can_read_view(identity, plan.metric_urn):
+            reason = f"视图不可见: {plan.metric_urn}"
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant, tool=tool,
+                param_summary=param_summary, decision="deny", reason=reason,
+                provenance_ids=[], duration_ms=self._elapsed_ms(started),
+            )
+            raise PermissionDeniedError(reason)
+        moment = datetime.fromisoformat(plan.as_of)
+        mappings = repository.mappings_for_metric(plan.metric_urn, moment)
+        for mapping in mappings:
+            if not self._permissions.can_read_asset(identity, mapping.asset_ref):
+                reason = f"资产目录不可见: {mapping.asset_ref or plan.metric_urn}"
+                await self._write_audit(
+                    subject=identity.subject, tenant=identity.tenant, tool=tool,
+                    param_summary=param_summary, decision="deny", reason=reason,
+                    provenance_ids=[], duration_ms=self._elapsed_ms(started),
+                )
+                raise PermissionDeniedError(reason)
+        if not self._permissions.can_read_mappings(identity, mappings):
+            reason = f"列策略不可见: {plan.metric_urn}"
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant, tool=tool,
+                param_summary=param_summary, decision="deny", reason=reason,
+                provenance_ids=[], duration_ms=self._elapsed_ms(started),
+            )
+            raise PermissionDeniedError(reason)
+        events = await self._visible_events(identity, "", moment)
+        with mask_scope(identity):
+            rows = await self._resolver.executor.execute(plan, events)
+            masked = sorted(set(masked_columns()))
+        provenance = sorted(
+            {event_id for row in rows for event_id in row["event_ids"]}
+        )
+        self._plan_store.save(
+            plan, tenant=identity.tenant, subject=identity.subject, result=rows
+        )
+        await self._write_audit(
+            subject=identity.subject, tenant=identity.tenant, tool=tool,
+            param_summary=param_summary, decision="allow", reason="",
+            provenance_ids=provenance, duration_ms=self._elapsed_ms(started),
+        )
+        return {
+            "plan": plan.model_dump(mode="json"),
+            "result": rows,
+            "provenance_ids": provenance,
+            "masked_columns": masked,
+            "views": self._semantic_views(plan),
+            "dimensions": self._semantic_dimension_documents(plan),
+        }
+
+    async def run_semantic_query(
+        self,
+        query: str,
+        auth_token: str | None = None,
+        *,
+        as_of: datetime | None = None,
+        dimensions: list[str] | None = None,
+        filters: list[Any] | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        try:
+            plan = self._resolver.compiler.compile(
+                query,
+                as_of=as_of,
+                scopes=set(identity.scopes),
+                dimensions=dimensions,
+                filters=filters,
+                limit=limit,
+            )
+        except PlatformError as exc:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="semantic_query", param_summary={"query": query[:200]},
+                decision="deny", reason=exc.message, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise
+        return await self._run_semantic_plan(
+            identity, plan, tool="semantic_query", query=query, started=started
+        )
+
+    async def replay_semantic_plan(
+        self, plan_id: str, auth_token: str | None = None
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        record = self._plan_store.get(plan_id, tenant=identity.tenant)
+        if record is None:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="semantic_replay", param_summary={"plan_id": plan_id},
+                decision="deny", reason="语义计划不存在或不可见",
+                provenance_ids=[], duration_ms=self._elapsed_ms(started),
+            )
+            raise PlatformError(
+                f"语义计划不存在或不可见: {plan_id}", code="PLAN_NOT_FOUND"
+            )
+        stored_plan = record["plan"]
+        as_of = datetime.fromisoformat(stored_plan["as_of"])
+        dimensions = stored_plan.get("dimensions") or None
+        from core.semantic_layer.compiler import QueryFilter
+
+        stored_filters = [
+            QueryFilter.model_validate(item)
+            for item in stored_plan.get("filters") or []
+        ] or None
+        stored_limit = (
+            stored_plan.get("ast", {}).get("parameters", {}).get("limit")
+        )
+        try:
+            plan = self._resolver.compiler.compile(
+                record["query"],
+                as_of=as_of,
+                scopes=set(identity.scopes),
+                dimensions=dimensions,
+                filters=stored_filters,
+                limit=stored_limit,
+            )
+        except PlatformError as exc:
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="semantic_replay", param_summary={"plan_id": plan_id},
+                decision="deny", reason=exc.message, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise
+        if plan.plan_hash != stored_plan.get("plan_hash"):
+            reason = "重放计划哈希与原始计划不一致"
+            await self._write_audit(
+                subject=identity.subject, tenant=identity.tenant,
+                tool="semantic_replay", param_summary={"plan_id": plan_id},
+                decision="deny", reason=reason, provenance_ids=[],
+                duration_ms=self._elapsed_ms(started),
+            )
+            raise PlatformError(reason, code="PLAN_HASH_MISMATCH")
+        return await self._run_semantic_plan(
+            identity, plan, tool="semantic_replay",
+            query=record["query"], started=started,
+        )
+
+    async def list_semantic_plans(
+        self, auth_token: str | None = None
+    ) -> list[dict[str, Any]]:
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        records = self._plan_store.list(tenant=identity.tenant)
+        result: list[dict[str, Any]] = []
+        for record in reversed(records):
+            plan = record.get("plan", {})
+            result.append(
+                {
+                    "plan_id": record["plan_id"],
+                    "query": record.get("query", ""),
+                    "metric_urn": plan.get("metric_urn", ""),
+                    "action": plan.get("action", {}),
+                    "ontology_version": plan.get("ontology_version", ""),
+                    "created_at": record.get("created_at", ""),
+                    "executions": [
+                        {
+                            "executed_at": item.get("executed_at", ""),
+                            "subject": item.get("subject", ""),
+                            "rows": item.get("rows", 0),
+                        }
+                        for item in record.get("executions", [])
+                    ],
+                    "plan": plan,
+                }
+            )
+        return result
+
+    async def get_semantic_plan(
+        self, plan_id: str, auth_token: str | None = None
+    ) -> dict[str, Any]:
+        identity = self._permissions.resolve(resolve_auth_token(auth_token))
+        record = self._plan_store.get(plan_id, tenant=identity.tenant)
+        if record is None:
+            raise PlatformError(
+                f"语义计划不存在或不可见: {plan_id}", code="PLAN_NOT_FOUND"
+            )
+        return record

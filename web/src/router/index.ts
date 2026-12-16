@@ -9,6 +9,12 @@ const SemanticsView = () => import('../views/SemanticsView.vue')
 const PoliciesView = () => import('../views/PoliciesView.vue')
 const AssetsView = () => import('../views/AssetsView.vue')
 const TracesView = () => import('../views/TracesView.vue')
+const RetrievalView = () => import('../views/RetrievalView.vue')
+const VolumesView = () => import('../views/VolumesView.vue')
+const QualityView = () => import('../views/QualityView.vue')
+const PipelinesView = () => import('../views/PipelinesView.vue')
+const AgentsView = () => import('../views/AgentsView.vue')
+const BiView = () => import('../views/BiView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -21,6 +27,12 @@ const router = createRouter({
     { path: '/policies', component: PoliciesView },
     { path: '/assets', component: AssetsView },
     { path: '/traces', component: TracesView },
+    { path: '/retrieval', component: RetrievalView },
+    { path: '/volumes', component: VolumesView },
+    { path: '/quality', component: QualityView },
+    { path: '/pipelines', component: PipelinesView },
+    { path: '/agents', component: AgentsView },
+    { path: '/bi', component: BiView },
   ],
 })
 

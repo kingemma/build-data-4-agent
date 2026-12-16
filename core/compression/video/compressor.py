@@ -52,7 +52,7 @@ class VideoCompressor:
                 "name": (
                     "vus_three_layer_local"
                     if self._use_local_vus
-                    else "vus_three_layer_fixture"
+                    else "vus_three_layer_baseline"
                 ),
                 "parameters": {
                     "backend": backend,
@@ -68,7 +68,7 @@ class VideoCompressor:
 
     def _backend(self) -> str:
         if not self._use_local_vus:
-            return "fixture_offline"
+            return "baseline_offline"
         try:
             import vus  # noqa: F401
         except ImportError as exc:

@@ -1,0 +1,62 @@
+# 多 Agent 声明式配置：子 Agent 定义与确定性子 Agent 流水线（纳入 Git 版本管理）。
+# Agent 的增删改经 Owner 审核后原子写回；allowed_tools 只能取 contracts/mcp_tools.yaml 冻结的 7 个工具。
+version: "1.0.0"
+
+agents:
+  - agent_id: agent-research
+    name: 检索研究子 Agent
+    description: 负责受控上下文检索与出处引用。
+    role: retriever
+    workspace: sales
+    owner: owner
+    status: active
+    allowed_tools: [search_context, get_fact, explain_provenance]
+    scopes: [sales:read, timeseries:read]
+    instructions: 仅基于受控上下文回答，必须引用 fact_id 与 provenance。
+    tags: [retrieval]
+
+  - agent_id: agent-analyst
+    name: 指标分析子 Agent
+    description: 负责能力发现与时间序列分析。
+    role: analyst
+    workspace: sales
+    owner: owner
+    status: active
+    allowed_tools: [list_capabilities, query_timeseries, search_context]
+    scopes: [sales:read, timeseries:read]
+    instructions: 仅使用白名单 MCP 工具，不得尝试执行任意查询或绕过权限。
+    tags: [analytics]
+
+  - agent_id: agent-quality
+    name: 质量校验子 Agent
+    description: 负责血缘校验与事实核对。
+    role: quality
+    workspace: sales
+    owner: owner
+    status: active
+    allowed_tools: [get_fact, explain_provenance, list_capabilities]
+    scopes: [sales:read, timeseries:read]
+    instructions: 核对 fact 的 provenance 与有效期，发现缺失立即报告。
+    tags: [quality]
+
+pipelines:
+  - pipeline_id: pipeline-sales-brief
+    name: 销售上下文简报流水线
+    description: 检索 → 能力核对 → 血缘解释，三步子 Agent 流水线。
+    workspace: sales
+    steps:
+      - step_id: gather
+        agent_id: agent-research
+        tool: search_context
+        params:
+          query: "{objective}"
+          token_budget: 2000
+      - step_id: capabilities
+        agent_id: agent-analyst
+        tool: list_capabilities
+        params: {}
+      - step_id: explain
+        agent_id: agent-quality
+        tool: explain_provenance
+        params:
+          fact_id: "{fact_id}"

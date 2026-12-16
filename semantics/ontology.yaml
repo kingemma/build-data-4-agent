@@ -1,0 +1,141 @@
+version: "1.0.0"
+description: >-
+  领域本体定义：实体、属性、关系、规则与动作。版本化发布，已发布版本不可原地覆盖；
+  实体 metric_urns 与指标 URN 绑定，供确定性语义编译器校验与消歧。
+
+entities:
+  - entity_type: order
+    display_name: 订单
+    id_field: order_id
+    description: 销售订单实体
+    keywords: [订单, 下单, 销售, 营收]
+    metric_urns:
+      - urn:metric:order_count:v1
+      - urn:metric:order_amount:v1
+      - urn:metric:order_anomaly_rate:v1
+    attributes:
+      - name: order_id
+        display_name: 订单编号
+        data_type: string
+        source_field: order_id
+        description: 订单唯一标识
+      - name: amount
+        display_name: 金额
+        data_type: decimal
+        source_field: amount
+        description: 订单成交金额
+      - name: is_anomaly
+        display_name: 是否异常
+        data_type: boolean
+        source_field: is_anomaly
+        description: 订单是否被标记为异常
+      - name: region
+        display_name: 区域
+        data_type: string
+        source_field: region
+        description: 订单所属销售区域
+
+  - entity_type: device
+    display_name: 设备
+    id_field: device_id
+    description: 监测设备实体
+    keywords: [设备, 监测, 监控]
+    metric_urns:
+      - urn:metric:device_online_rate:v1
+      - urn:metric:device_alert_count:v1
+    attributes:
+      - name: device_id
+        display_name: 设备编号
+        data_type: string
+        source_field: device_id
+        description: 设备唯一标识
+      - name: is_online
+        display_name: 是否在线
+        data_type: boolean
+        source_field: is_online
+        description: 设备当前在线状态
+      - name: alert_id
+        display_name: 告警编号
+        data_type: string
+        source_field: alert_id
+        description: 设备告警记录标识
+
+relations:
+  - name: order_fulfillment_device
+    from_entity: order
+    to_entity: device
+    left_field: device_id
+    right_field: device_id
+    join_type: left
+    cardinality: many_to_one
+    description: 订单关联履约设备
+
+rules:
+  - id: rule_order_rate_disambiguation
+    kind: disambiguation
+    description: 当提问包含订单实体线索与泛化“率”时，按本体消歧为订单异常率
+    scope: query
+    when:
+      mentions: [订单, 下单, 销售]
+      terms: [率, 异常率]
+    then:
+      metric_urn: urn:metric:order_anomaly_rate:v1
+
+  - id: rule_device_rate_disambiguation
+    kind: disambiguation
+    description: 当提问包含设备实体线索与“率”时，按本体消歧为设备在线率
+    scope: query
+    when:
+      mentions: [设备, 监测, 监控]
+      terms: [率, 在线率]
+    then:
+      metric_urn: urn:metric:device_online_rate:v1
+
+  - id: rule_require_metric_mapping
+    kind: validation
+    description: 指标必须存在有效字段映射
+    scope: metric
+    condition:
+      require: field_mapping
+
+  - id: rule_require_entity_binding
+    kind: validation
+    description: 指标必须绑定到本体实体
+    scope: metric
+    condition:
+      require: entity_binding
+
+  - id: rule_require_dimension_join_path
+    kind: validation
+    description: 维度必须属于指标实体或存在本体关系 join 路径
+    scope: dimension
+    condition:
+      require: join_path
+
+actions:
+  - name: aggregate_metric
+    display_name: 聚合指标
+    operation: aggregate
+    description: 对单个指标做受控聚合
+    keywords: []
+    metric_urns: []
+    required_scopes: []
+    dimensions_required: false
+
+  - name: aggregate_by_dimension
+    display_name: 维度下钻
+    operation: aggregate_by_dimension
+    description: 按本体维度分组聚合
+    keywords: [按, 分组, 分区域, 下钻, group by]
+    metric_urns: []
+    required_scopes: []
+    dimensions_required: true
+
+  - name: trend_timeseries
+    display_name: 趋势分析
+    operation: trend
+    description: 按时间轴输出受控趋势
+    keywords: [趋势, 走势, 变化, trend, timeseries]
+    metric_urns: []
+    required_scopes: []
+    dimensions_required: false

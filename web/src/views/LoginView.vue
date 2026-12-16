@@ -67,7 +67,7 @@ async function startOidc(): Promise<void> {
       </el-tab-pane>
       <el-tab-pane label="企业 OIDC">
         <p v-if="oidcConfigured">
-          OIDC 登录由企业身份提供商完成，平台不保存您的凭据。
+          将跳转到统一身份认证页面完成登录与授权，平台不保存您的凭据。
         </p>
         <p v-else class="oidc-hint">
           企业 OIDC 未配置，请使用用户名密码登录。

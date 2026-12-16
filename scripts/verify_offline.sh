@@ -43,7 +43,7 @@ echo "== 3. Python 测试 =="
 "$PYTHON" -m pytest -q
 
 echo "== 4. 里程碑评测 =="
-for milestone in m0 m1 m2 m3 phase1; do
+for milestone in m0 m1 m2 m3 phase1 phase2 phase3 phase4 phase5 phase6 phase7; do
   "$PYTHON" "evaluations/runners/check_${milestone}.py"
 done
 

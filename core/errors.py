@@ -34,11 +34,35 @@ class PermissionDeniedError(PlatformError):
         self.required_scope = required_scope
 
 
+class AmbiguousQueryError(PlatformError):
+    """查询按本体消歧后仍存在多个候选指标，拒绝猜测并返回候选项。"""
+
+    def __init__(self, message: str, candidates: list[str] | None = None) -> None:
+        super().__init__(message, code="AMBIGUOUS_QUERY")
+        self.candidates = list(candidates or [])
+
+
 class FactNotFoundError(PlatformError):
     """指定 fact_id 不存在或当前身份不可见。"""
 
     def __init__(self, fact_id: str) -> None:
         super().__init__(f"fact 不存在或不可见: {fact_id}", code="FACT_NOT_FOUND")
+        self.fact_id = fact_id
+
+
+class QualityBlockedError(PlatformError):
+    """数据被质量规则阻断，拒绝进入上下文，不降级返回部分数据。"""
+
+    def __init__(self, message: str, *, rule_ids: list[str] | None = None) -> None:
+        super().__init__(message, code="QUALITY_BLOCKED")
+        self.rule_ids = list(rule_ids or [])
+
+
+class QualityFactExpiredError(PlatformError):
+    """质量 fact 已过 valid_to 有效期，拒绝返回。"""
+
+    def __init__(self, fact_id: str) -> None:
+        super().__init__(f"质量 fact 已过期: {fact_id}", code="FACT_EXPIRED")
         self.fact_id = fact_id
 
 
@@ -87,3 +111,49 @@ class AuthExpiredAdapterError(AdapterError):
     def __init__(self, message: str, *, source_id: str) -> None:
         super().__init__(message, code="ADAPTER_AUTH_EXPIRED", retryable=False,
                          source_id=source_id)
+
+
+class CircuitOpenError(PlatformError):
+    """三要素熔断已开启，拒绝后续执行。"""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tenant: str = "",
+        scope: str = "",
+        tripped_factors: list[str] | None = None,
+    ) -> None:
+        super().__init__(message, code="CIRCUIT_OPEN")
+        self.tenant = tenant
+        self.scope = scope
+        self.tripped_factors = list(tripped_factors or [])
+
+
+class ToolNotAllowedError(PlatformError):
+    """子 Agent 尝试调用未授权或非白名单工具。"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code="TOOL_NOT_ALLOWED")
+
+
+class InjectionBlockedError(PlatformError):
+    """双引擎注入检测命中，阻断请求或返回。"""
+
+    def __init__(self, message: str, *, reasons: list[str] | None = None) -> None:
+        super().__init__(message, code="INJECTION_BLOCKED")
+        self.reasons = list(reasons or [])
+
+
+class ApprovalRequiredError(PlatformError):
+    """高风险动作需要 Owner 审批；携带已持久化的待审批申请 ID。"""
+
+    def __init__(
+        self, approval_id: str, *, action: str = "", message: str | None = None
+    ) -> None:
+        super().__init__(
+            message or f"动作 {action} 需要 Owner 审批，申请 ID: {approval_id}",
+            code="APPROVAL_REQUIRED",
+        )
+        self.approval_id = approval_id
+        self.action = action

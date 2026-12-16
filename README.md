@@ -45,6 +45,14 @@
 ## 快速开始
 
 ```bash
+# 本地debug
+.venv/Scripts/python.exe .runtime/start_server.py
+pnpm --dir web dev --host 127.0.0.1 --port 5174 --strictPort
+
+
+```
+
+```bash
 uv sync
 uv run pytest -v
 uv run python evaluations/runners/check_m0.py

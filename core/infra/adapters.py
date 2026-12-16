@@ -21,80 +21,221 @@ from core.errors import ComponentUnavailableError
 from core.governance.trace_feedback import AgentTrace, AgentTraceV2
 from core.infra.config import module_available
 from core.models import UnifiedEvent
-from core.normalization.event_store import InMemoryEventStore
 
 
 class KafkaEventStore:
-    """Kafka 作为事件日志，Qdrant 作为 tenant 隔离的检索索引。"""
+    """Kafka 作为事件日志，Qdrant 作为 tenant 隔离的检索索引（真实 embedding + 混合重排）。"""
 
-    def __init__(self, bootstrap: str, topic: str, qdrant_url: str) -> None:
+    def __init__(
+        self,
+        bootstrap: str,
+        topic: str,
+        qdrant_url: str,
+        *,
+        embedding_provider: Any | None = None,
+        reranker: Any | None = None,
+        retrieval_config: Any | None = None,
+        collection: str = "domain_events",
+    ) -> None:
         if not module_available("aiokafka"):
             raise ComponentUnavailableError("Kafka 事件存储需要本地 aiokafka 组件")
+        if embedding_provider is None or reranker is None or retrieval_config is None:
+            from core.retrieval.runtime import retrieval_runtime_from_env
+
+            runtime = retrieval_runtime_from_env()
+            embedding_provider = embedding_provider or runtime.embedding_provider
+            reranker = reranker or runtime.reranker
+            retrieval_config = retrieval_config or runtime.config
         self._bootstrap = bootstrap
         self._topic = topic
         self._qdrant_url = qdrant_url.rstrip("/")
-        self._collection = "domain_events"
+        self._collection = collection
+        self._embedding = embedding_provider
+        self._reranker = reranker
+        self._config = retrieval_config
+        self._collection_dim: int | None = None
         self._producer: Any | None = None
         self._lock = asyncio.Lock()
+
+    @staticmethod
+    def _point_id(event_id: str) -> str:
+        import uuid
+
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:event:{event_id}"))
+
+    @staticmethod
+    def _document_text(event: UnifiedEvent) -> str:
+        return " ".join(
+            part
+            for part in (
+                event.source_id,
+                event.entity_ref.type,
+                event.entity_ref.id,
+                " ".join(event.semantic_tags),
+                event.model_dump_json(),
+            )
+            if part
+        )
+
+    async def _ensure_collection(self, dimension: int) -> None:
+        if self._collection_dim == dimension:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.put(
+                    f"{self._qdrant_url}/collections/{self._collection}",
+                    json={"vectors": {"size": dimension, "distance": "Cosine"}},
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise ComponentUnavailableError(f"Qdrant 集合初始化失败: {exc}") from exc
+        self._collection_dim = dimension
 
     async def append(self, event: UnifiedEvent) -> None:
         producer = await self._get_producer()
         value = event.model_dump_json(ensure_ascii=False).encode("utf-8")
         await producer.send(self._topic, key=event.acl.tenant.encode(), value=value)
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.put(
-                f"{self._qdrant_url}/collections/{self._collection}/points",
-                json={
-                    "points": [{
-                        "id": event.event_id,
-                        "vector": [0.0],
-                        "payload": {
-                            "tenant": event.acl.tenant,
-                            "event": json.loads(value.decode("utf-8")),
-                        },
-                    }]
-                },
-            )
-            response.raise_for_status()
+        text = self._document_text(event)
+        vectors = await self._embedding.embed([text])
+        if not vectors:
+            raise ComponentUnavailableError("embedding provider 返回空向量")
+        vector = vectors[0]
+        await self._ensure_collection(len(vector))
+        await self._points(
+            "points?wait=true",
+            {
+                "points": [{
+                    "id": self._point_id(event.event_id),
+                    "vector": vector,
+                    "payload": {
+                        "tenant": event.acl.tenant,
+                        "scopes": list(event.acl.scopes),
+                        "event_ts": event.event_time.timestamp(),
+                        "event_time": event.event_time.isoformat(),
+                        "event_id": event.event_id,
+                        "text": text,
+                        "event": json.loads(value.decode("utf-8")),
+                    },
+                }]
+            },
+        )
 
     async def search(
         self, *, tenant: str, query: str, as_of: datetime | None, limit: int
     ) -> list[UnifiedEvent]:
-        payload = {
-            "filter": {"must": [{"key": "tenant", "match": {"value": tenant}}]},
-            "limit": limit,
-            "with_payload": True,
-        }
-        points = await self._points("scroll", payload)
-        matches: list[UnifiedEvent] = []
+        if not tenant:
+            raise ValueError("tenant 不可为空")
+        must: list[dict[str, Any]] = [
+            {"key": "tenant", "match": {"value": tenant}}
+        ]
+        if as_of is not None:
+            must.append({"key": "event_ts", "range": {"lte": as_of.timestamp()}})
+        query_text = query.strip()
+        if not query_text:
+            points = await self._points(
+                "points/scroll",
+                {
+                    "filter": {"must": must},
+                    "limit": limit,
+                    "with_payload": True,
+                },
+            )
+            events: list[UnifiedEvent] = []
+            for point in points:
+                event = self._event_from_point(point, tenant)
+                if event is not None and (as_of is None or event.event_time <= as_of):
+                    events.append(event)
+            events.sort(key=lambda item: item.event_time, reverse=True)
+            return events[:limit]
+
+        query_vector = (await self._embedding.embed([query_text]))[0]
+        await self._ensure_collection(len(query_vector))
+        try:
+            points = await self._points(
+                "points/search",
+                {
+                    "vector": query_vector,
+                    "filter": {"must": must},
+                    "limit": max(limit * 5, limit),
+                    "with_payload": True,
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise ComponentUnavailableError(f"Qdrant 向量检索失败: {exc}") from exc
+        from core.retrieval.providers import lexical_similarity
+
+        settings = self._config.hybrid
+        vector_only_recall = bool(
+            self._embedding.describe().get("endpoint_configured")
+        )
+        candidates: list[tuple[UnifiedEvent, str, float, float, float]] = []
         for point in points:
-            raw = (point.get("payload") or {}).get("event")
-            if not raw:
+            event = self._event_from_point(point, tenant)
+            if event is None:
                 continue
-            event = UnifiedEvent.model_validate(raw)
             if as_of is not None and event.event_time > as_of:
                 continue
-            if query.strip() and not InMemoryEventStore._matches(
-                event, query.strip().lower()
+            text = str((point.get("payload") or {}).get("text") or self._document_text(event))
+            vector_score = max(0.0, float(point.get("score", 0.0)))
+            keyword_score = lexical_similarity(query_text, text)
+            if keyword_score <= 0.0 and not (
+                vector_only_recall and vector_score >= settings.min_vector_score
             ):
                 continue
-            matches.append(event)
-        matches.sort(key=lambda item: item.event_time, reverse=True)
-        return matches[:limit]
+            pre_score = (
+                keyword_score * settings.keyword_weight
+                + vector_score * settings.vector_weight
+            ) / max(settings.keyword_weight + settings.vector_weight, 1e-9)
+            candidates.append((event, text, keyword_score, vector_score, pre_score))
+        if not candidates:
+            return []
+        candidates.sort(
+            key=lambda item: (-item[4], -item[0].event_time.timestamp(), item[0].event_id)
+        )
+        top = candidates[: max(1, settings.top_k, limit)]
+        rerank_scores: list[float] = [0.0] * len(top)
+        if settings.rerank_weight > 0:
+            rerank_scores = await self._reranker.rerank(
+                query_text, [item[1] for item in top]
+            )
+        total_weight = max(
+            settings.keyword_weight + settings.vector_weight + settings.rerank_weight,
+            1e-9,
+        )
+        fused: list[tuple[float, UnifiedEvent]] = []
+        for item, rerank in zip(top, rerank_scores):
+            final = (
+                item[2] * settings.keyword_weight
+                + item[3] * settings.vector_weight
+                + float(rerank) * settings.rerank_weight
+            ) / total_weight
+            fused.append((final, item[0]))
+        fused.sort(key=lambda pair: (-pair[0], -pair[1].event_time.timestamp(), pair[1].event_id))
+        return [event for _, event in fused[:limit]]
+
+    @staticmethod
+    def _event_from_point(point: dict[str, Any], tenant: str) -> UnifiedEvent | None:
+        payload = point.get("payload") or {}
+        raw = payload.get("event")
+        if not raw:
+            return None
+        try:
+            event = UnifiedEvent.model_validate(raw)
+        except ValueError:
+            return None
+        return event if event.acl.tenant == tenant else None
 
     async def get_by_ids(self, *, tenant: str, event_ids: list[str]) -> list[UnifiedEvent]:
         if not event_ids:
             return []
         points = await self._points(
-            "points", {"ids": event_ids, "with_payload": True}
+            "points",
+            {"ids": [self._point_id(event_id) for event_id in event_ids], "with_payload": True},
         )
         events: list[UnifiedEvent] = []
         for point in points:
-            raw = (point.get("payload") or {}).get("event")
-            if not raw:
-                continue
-            event = UnifiedEvent.model_validate(raw)
-            if event.acl.tenant == tenant:
+            event = self._event_from_point(point, tenant)
+            if event is not None:
                 events.append(event)
         return events
 
@@ -109,13 +250,16 @@ class KafkaEventStore:
             return self._producer
 
     async def _points(self, operation: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.post(
-                f"{self._qdrant_url}/collections/{self._collection}/{operation}",
-                json=payload,
-            )
-            response.raise_for_status()
-            result = response.json().get("result", {})
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    f"{self._qdrant_url}/collections/{self._collection}/{operation}",
+                    json=payload,
+                )
+                response.raise_for_status()
+                result = response.json().get("result", {})
+        except httpx.HTTPError as exc:
+            raise ComponentUnavailableError(f"Qdrant 请求失败: {exc}") from exc
         if isinstance(result, list):
             return result
         return list(result.get("points", []))

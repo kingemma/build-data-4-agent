@@ -1,0 +1,25 @@
+# 声明式连接器（纳入 Git 版本管理；密钥只能通过环境变量名注入，如 token_env）。
+# 支持类型：volume（从 Volume 目录读取 JSON/JSONL）、file（本地输入根目录）、http（GET JSON）。
+version: "1.0.0"
+
+connectors:
+  - connector_id: connector-orders-volume
+    name: 订单 Volume 接入
+    description: 从 Volume sales/business/orders 下的 orders.jsonl 读取订单记录。
+    type: volume
+    source_type: business_system
+    config:
+      volume: sales/business/orders
+      path: orders.jsonl
+    tags: [orders, volume]
+
+  - connector_id: connector-orders-api
+    name: 订单 API 接入
+    description: 通过 HTTP GET 拉取订单 JSON（records_path 指向记录数组）。
+    type: http
+    source_type: api
+    config:
+      url: https://api.example.com/orders
+      records_path: data
+      timeout_seconds: 10
+    tags: [orders, api]

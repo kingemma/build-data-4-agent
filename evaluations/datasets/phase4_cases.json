@@ -1,0 +1,67 @@
+{
+  "version": "1.0.0",
+  "description": "阶段 4 数据质量评测集：五类规则、剖析、五种漂移方法、质量 fact、坏数据阻断、治理 Agent 闭环与 Admin API。",
+  "as_of": "2026-12-15T00:00:00Z",
+  "dirty_order": {
+    "event_id": "01JQ0000000000000000004001",
+    "entity_id": "order-4001",
+    "payload": {
+      "order_id": "order-4001",
+      "region": "华东区",
+      "is_anomaly": false,
+      "note": "qualitydirtytoken"
+    },
+    "token": "qualitydirtytoken",
+    "rule_id": "qr-orders-amount-completeness"
+  },
+  "drift_case": {
+    "field": "amount",
+    "baseline_count": 3,
+    "shift_events": 12,
+    "shift_base_amount": 90000.0,
+    "expected_drifted_methods": ["ks", "psi", "chi_square", "js"]
+  },
+  "pii_asset": "analytics.crm.customers",
+  "pii_source_id": "crm:customers",
+  "pii_events": [
+    {
+      "event_id": "01JQ0000000000000000004101",
+      "entity_id": "cust-1",
+      "payload": {
+        "customer_id": "cust-1",
+        "email": "alice@example.com",
+        "phone": "13800138001",
+        "id_card": "110101199001011231",
+        "full_name": "客户甲",
+        "age": 21,
+        "is_vip": true
+      }
+    },
+    {
+      "event_id": "01JQ0000000000000000004102",
+      "entity_id": "cust-2",
+      "payload": {
+        "customer_id": "cust-2",
+        "email": "bob@example.com",
+        "phone": "13800138002",
+        "id_card": "110101199001011232",
+        "full_name": "客户乙",
+        "age": 24,
+        "is_vip": false
+      }
+    },
+    {
+      "event_id": "01JQ0000000000000000004103",
+      "entity_id": "cust-3",
+      "payload": {
+        "customer_id": "cust-3",
+        "email": "carol@example.com",
+        "phone": "13800138003",
+        "id_card": "110101199001011233",
+        "full_name": "客户丙",
+        "age": 27,
+        "is_vip": true
+      }
+    }
+  ]
+}

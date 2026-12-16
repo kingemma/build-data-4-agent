@@ -1,0 +1,22 @@
+# 工作区规则（workspace_rule）声明式配置，纳入 Git 版本管理。
+# 规则用于约束子 Agent 的回答与执行方式；修改经 Owner 审核后原子写回并递增版本。
+version: "1.0.0"
+
+rules:
+  - rule_id: wr-sales-provenance
+    workspace: sales
+    title: 销售分析必须引用血缘
+    content: 回答必须引用 fact_id 与 provenance，不得编造指标口径；金额单位默认 CNY。
+    priority: 80
+    enabled: true
+    owner: owner
+    tags: [provenance, sales]
+
+  - rule_id: wr-global-security
+    workspace: "*"
+    title: 全局安全基线
+    content: 禁止执行任意 SQL、Shell 或外部 HTTP；只能调用冻结白名单中的 MCP 工具。
+    priority: 100
+    enabled: true
+    owner: owner
+    tags: [security, global]

@@ -105,6 +105,13 @@ def create_gateway(
         temporal_memory = build_graphiti_memory(components.config.graphiti_url)
     else:
         temporal_memory = InMemoryTemporalMemory()
+    from core.retrieval.runtime import (
+        build_hybrid_retriever,
+        retrieval_runtime_from_config,
+    )
+
+    retrieval_runtime = retrieval_runtime_from_config(components.config)
+    retriever = build_hybrid_retriever(retrieval_runtime)
     health = AdapterHealthRegistry()
     service = GatewayService(
         event_store=components.event_store,
@@ -112,12 +119,19 @@ def create_gateway(
         audit=components.audit,
         semantic_resolver=resolver,
         temporal_memory=temporal_memory,
-        video_compressor=VideoCompressor(payload_store),
-        trajectory_compressor=TrajectoryCompressor(payload_store),
+        video_compressor=VideoCompressor(
+            payload_store,
+            use_local_vus=components.config.video_backend == "vus",
+        ),
+        trajectory_compressor=TrajectoryCompressor(
+            payload_store,
+            use_local_opencua=components.config.cua_backend == "opencua",
+        ),
         injection_guard=InjectionGuard(),
         trace_feedback=TraceFeedbackLoop(components.trace_store, temporal_memory),
         metrics_registry=MetricsRegistry(metrics_store_from_env()),
         health=health,
+        retriever=retriever,
     )
     return ContextGateway(service)
 

@@ -1,0 +1,224 @@
+# 声明式分层管线（ODS → DWD → DWS → DIM → ADS），纳入 Git 版本管理。
+# 通过 POST/PUT /api/v1/pipelines 原子写回并自动递增 version；缺失或非法 fail-closed。
+version: "1.0.0"
+
+pipelines:
+  - pipeline_id: pipeline-sales-orders
+    name: 销售订单分层管线
+    description: 订单原始接入 → 清洗标准化 → 区域维度 → 区域销售汇总 → 区域销售 ADS 应用表。
+    enabled: true
+    source_connector: connector-orders-volume
+    depends_on: []
+    schedule:
+      cron: "0 2 * * *"
+      timezone: UTC
+      enabled: true
+    tags: [orders, layered]
+    layers:
+      - layer_id: ods_orders
+        layer: ods
+        description: 原始订单落地，附加接入时间。
+        operations: []
+        expectations:
+          - expectation_id: ods-order-id-not-null
+            type: not_null
+            column: order_id
+            severity: fail
+          - expectation_id: ods-row-count
+            type: row_count
+            params:
+              min: 1
+            severity: fail
+
+      - layer_id: dwd_orders
+        layer: dwd
+        description: 类型标准化、取消单过滤、派生含税金额、按订单号去重。
+        source_layer: ods_orders
+        operations:
+          - op: cast
+            fields:
+              amount: float
+              quantity: int
+              updated_at: datetime
+            on_error: drop_row
+          - op: derive
+            fields:
+              - field: normalized_status
+                function: lower
+                args: [status]
+              - field: amount_with_tax
+                function: multiply
+                args: [amount, 1.13]
+          - op: filter
+            conditions:
+              - field: normalized_status
+                operator: ne
+                value: cancelled
+          - op: dedup
+            keys: [order_id]
+            keep: last
+            order_by: updated_at
+        expectations:
+          - expectation_id: dwd-order-id-not-null
+            type: not_null
+            column: order_id
+            severity: fail
+          - expectation_id: dwd-amount-range
+            type: range
+            column: amount
+            params:
+              min: 0
+            severity: fail
+          - expectation_id: dwd-order-id-unique
+            type: unique
+            columns: [order_id]
+            severity: fail
+          - expectation_id: dwd-region-accepted
+            type: accepted_values
+            column: region
+            params:
+              values: [north, south, east, west]
+            severity: warn
+
+      - layer_id: dim_region
+        layer: dim
+        description: 区域维度表，映射业务大区。
+        source_layer: dwd_orders
+        operations:
+          - op: select
+            fields: [region]
+          - op: dedup
+            keys: [region]
+            keep: first
+          - op: derive
+            fields:
+              - field: region_group
+                function: map
+                args:
+                  - region
+                  - north: 北部
+                    south: 南部
+                    east: 东部
+                    west: 西部
+                default: 其他
+        expectations:
+          - expectation_id: dim-region-not-null
+            type: not_null
+            column: region
+            severity: fail
+
+      - layer_id: dws_region_sales
+        layer: dws
+        description: 按区域汇总订单数、总金额、平均金额与含税总额。
+        source_layer: dwd_orders
+        operations:
+          - op: aggregate
+            group_by: [region]
+            measures:
+              - alias: order_count
+                aggregation: count
+              - alias: total_amount
+                aggregation: sum
+                field: amount
+              - alias: avg_amount
+                aggregation: avg
+                field: amount
+              - alias: total_with_tax
+                aggregation: sum
+                field: amount_with_tax
+        expectations:
+          - expectation_id: dws-row-count
+            type: row_count
+            params:
+              min: 1
+            severity: fail
+          - expectation_id: dws-region-not-null
+            type: not_null
+            column: region
+            severity: fail
+
+      - layer_id: ads_region_sales
+        layer: ads
+        description: 区域销售应用表，关联区域维度并输出服务字段。
+        source_layer: dws_region_sales
+        operations:
+          - op: join
+            right_layer: dim_region
+            left_on: [region]
+            right_on: [region]
+            how: left
+            right_columns: [region_group]
+          - op: select
+            fields: [region, region_group, order_count, total_amount, avg_amount, total_with_tax]
+          - op: filter
+            conditions:
+              - field: order_count
+                operator: gte
+                value: 1
+        expectations:
+          - expectation_id: ads-row-count
+            type: row_count
+            params:
+              min: 1
+            severity: fail
+          - expectation_id: ads-region-group-not-null
+            type: not_null
+            column: region_group
+            severity: warn
+
+  - pipeline_id: pipeline-orders-anomaly-ads
+    name: 异常订单 ADS 管线
+    description: 依赖销售订单分层管线完成后，抽取异常订单形成 ADS 应用表。
+    enabled: true
+    source_connector: connector-orders-volume
+    depends_on: [pipeline-sales-orders]
+    schedule: null
+    tags: [orders, anomaly]
+    layers:
+      - layer_id: ods_orders
+        layer: ods
+        description: 异常订单原始接入。
+        operations: []
+        expectations:
+          - expectation_id: anomaly-ods-row-count
+            type: row_count
+            params:
+              min: 1
+            severity: fail
+
+      - layer_id: dwd_anomaly_orders
+        layer: dwd
+        description: 过滤 is_anomaly 为真的订单。
+        source_layer: ods_orders
+        operations:
+          - op: cast
+            fields:
+              is_anomaly: bool
+              amount: float
+            on_error: keep_null
+          - op: filter
+            conditions:
+              - field: is_anomaly
+                operator: eq
+                value: true
+          - op: select
+            fields: [order_id, region, amount]
+        expectations:
+          - expectation_id: anomaly-order-id-not-null
+            type: not_null
+            column: order_id
+            severity: fail
+
+      - layer_id: ads_anomaly_orders
+        layer: ads
+        description: 异常订单应用表。
+        source_layer: dwd_anomaly_orders
+        operations:
+          - op: select
+            fields: [order_id, region, amount]
+        expectations:
+          - expectation_id: anomaly-ads-row-count
+            type: row_count
+            params:
+              min: 0
+            severity: fail

@@ -3,7 +3,7 @@
     {
       "username": "admin",
       "tenant": "acme",
-      "scopes": ["admin:read", "admin:write"],
+      "scopes": ["admin:read", "admin:write", "sales:read", "timeseries:read"],
       "password_hash": "pbkdf2_sha256$200000$HA5oSUGn9hSE4asGbVSgUw==$MyqQ2sHpp3FC4p1Ms3T1wLTYuuOsJR/EIQRyD62TDSI="
     },
     {

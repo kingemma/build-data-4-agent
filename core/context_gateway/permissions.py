@@ -60,6 +60,14 @@ class PermissionGateway:
     def tool_names(self) -> frozenset[str]:
         return frozenset(self._policies)
 
+    @property
+    def asset_catalog(self) -> Any | None:
+        return self._asset_catalog
+
+    @property
+    def data_policy_store(self) -> Any | None:
+        return self._data_policy_store
+
     def resolve(self, token: str) -> Identity:
         if self._revocation_registry.is_revoked(token):
             raise PermissionDeniedError("身份令牌已撤销，拒绝调用")

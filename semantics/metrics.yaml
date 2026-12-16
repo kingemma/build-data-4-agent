@@ -29,7 +29,7 @@ metrics:
   - metric_urn: urn:metric:order_anomaly_rate:v1
     kind: core
     display_name: 订单异常率
-    aliases: [订单异常率, 异常率, anomaly rate, anomaly_rate]
+    aliases: [订单异常率, 异常率, 率, anomaly rate, anomaly_rate]
     entity_type: order
     aggregation: rate
     field: is_anomaly
@@ -40,7 +40,7 @@ metrics:
   - metric_urn: urn:metric:device_online_rate:v1
     kind: core
     display_name: 设备在线率
-    aliases: [设备在线率, 在线率, online rate, online_rate]
+    aliases: [设备在线率, 在线率, 率, online rate, online_rate]
     entity_type: device
     aggregation: rate
     field: is_online

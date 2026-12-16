@@ -130,7 +130,7 @@ class LocalTokenIssuer:
         if not secret:
             if production:
                 raise AuthenticationError("生产环境必须配置 PLATFORM_PASSWORD_JWT_SECRET")
-            secret = "dev-only-local-token-secret"
+            secret = "dev-only-local-token-secret-0123456789"
         return cls(
             secret=secret,
             issuer=os.getenv(env_keys.LOCAL_TOKEN_ISSUER, "domain-platform"),
@@ -250,6 +250,7 @@ class OidcIdentityProvider:
     algorithms: tuple[str, ...] = ("RS256",)
     scope_claim: str = "scope"
     tenant_claim: str = "tenant"
+    default_tenant: str | None = None
     leeway: int = 30
 
     @classmethod
@@ -267,7 +268,32 @@ class OidcIdentityProvider:
             algorithms=algorithms,
             scope_claim=os.getenv(env_keys.OIDC_SCOPE_CLAIM, "scope"),
             tenant_claim=os.getenv(env_keys.OIDC_TENANT_CLAIM, "tenant"),
+            default_tenant=os.getenv(env_keys.OIDC_DEFAULT_TENANT) or None,
         )
+
+    def _candidate_keys(
+        self, token: str, header: dict[str, object], algorithm: str
+    ) -> list[str | object]:
+        if algorithm.startswith("HS") and self.client_secret:
+            return [self.client_secret]
+        if not self.jwks_url:
+            raise AuthenticationError("OIDC 缺少 JWKS 或共享密钥配置")
+        client = jwt.PyJWKClient(self.jwks_url)
+        try:
+            if header.get("kid"):
+                return [client.get_signing_key_from_jwt(token).key]
+            keys = client.get_signing_keys()
+        except jwt.PyJWTError as exc:
+            raise AuthenticationError(f"OIDC token 校验失败: {exc}") from exc
+        candidates = [
+            key.key
+            for key in keys
+            if key.algorithm_name == algorithm
+            and key.public_key_use in (None, "sig")
+        ]
+        if not candidates:
+            raise AuthenticationError("OIDC token 校验失败: JWKS 中没有可用签名密钥")
+        return candidates
 
     def resolve(self, token: str) -> Identity:
         try:
@@ -276,28 +302,36 @@ class OidcIdentityProvider:
             if algorithm not in self.algorithms:
                 raise AuthenticationError(f"不支持的 JWT 算法: {algorithm}")
 
-            key: str | object
-            if algorithm.startswith("HS") and self.client_secret:
-                key = self.client_secret
-            elif self.jwks_url:
-                key = jwt.PyJWKClient(self.jwks_url).get_signing_key_from_jwt(token).key
-            else:
-                raise AuthenticationError("OIDC 缺少 JWKS 或共享密钥配置")
-
-            claims = jwt.decode(
-                token,
-                key,
-                algorithms=[algorithm],
-                audience=self.audience,
-                issuer=self.issuer,
-                leeway=self.leeway,
-                options={"require": ["exp", "sub"]},
-            )
+            claims: dict[str, object] | None = None
+            last_error: jwt.PyJWTError | None = None
+            for key in self._candidate_keys(token, header, algorithm):
+                try:
+                    claims = jwt.decode(
+                        token,
+                        key,
+                        algorithms=[algorithm],
+                        audience=self.audience,
+                        issuer=self.issuer,
+                        leeway=self.leeway,
+                        options={"require": ["exp", "sub"]},
+                    )
+                    break
+                except jwt.PyJWTError as exc:
+                    last_error = exc
+            if claims is None:
+                raise AuthenticationError(f"OIDC token 校验失败: {last_error}")
+        except AuthenticationError:
+            raise
         except jwt.PyJWTError as exc:
             raise AuthenticationError(f"OIDC token 校验失败: {exc}") from exc
 
         subject = str(claims.get("sub", "")).strip()
-        tenant = str(claims.get(self.tenant_claim, "") or claims.get("tid", "")).strip()
+        tenant = str(
+            claims.get(self.tenant_claim, "")
+            or claims.get("tid", "")
+            or self.default_tenant
+            or ""
+        ).strip()
         if not subject or not tenant:
             raise AuthenticationError("OIDC token 缺少 sub 或 tenant claim")
 
@@ -366,6 +400,7 @@ def development_identity_provider() -> StaticIdentityProvider:
                 {"sales:read", "timeseries:read", "video:read", "cua:read"},
             ),
             "token-admin": dev_identity("admin", "acme", {"admin:read", "admin:write"}),
+            "token-owner": dev_identity("owner", "acme", {"admin:read", "admin:write"}),
         }
     )
 

@@ -215,7 +215,7 @@ class TrajectoryCompressor:
 
     def _backend(self) -> str:
         if not self._use_local_opencua:
-            return "fixture_offline"
+            return "baseline_offline"
         if not OPENCUA_DATA_PROCESS.exists():
             raise PlatformError(
                 "本地 OpenCUA DataProcessor 不存在，拒绝静默回退到公网",
@@ -228,8 +228,19 @@ class TrajectoryCompressor:
 
     @staticmethod
     def _validate_with_opencua(steps: list[dict[str, Any]]) -> None:
-        from src.schema.action import GUIAction, GUIActionType, GUIElement, PyAutoGUIAction
-        from src.schema.trajectory import Trajectory
+        try:
+            from src.schema.action import (
+                GUIAction,
+                GUIActionType,
+                GUIElement,
+                PyAutoGUIAction,
+            )
+            from src.schema.trajectory import Trajectory
+        except ImportError as exc:
+            raise PlatformError(
+                "本地 OpenCUA DataProcessor 依赖缺失，拒绝静默回退",
+                code="OPENCUA_UNAVAILABLE",
+            ) from exc
 
         content = []
         for step in steps:

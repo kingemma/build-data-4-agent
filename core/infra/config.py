@@ -34,6 +34,12 @@ class RuntimeConfig:
     otel_endpoint: str | None = None
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
+    embedding_url: str | None = None
+    embedding_model: str | None = None
+    rerank_url: str | None = None
+    rerank_model: str | None = None
+    video_backend: str = "baseline"
+    cua_backend: str = "baseline"
 
     @classmethod
     def from_env(cls) -> "RuntimeConfig":
@@ -52,6 +58,12 @@ class RuntimeConfig:
             otel_endpoint=os.getenv(env_keys.OTEL_EXPORTER_OTLP_ENDPOINT),
             oidc_issuer=os.getenv(env_keys.OIDC_ISSUER),
             oidc_audience=os.getenv(env_keys.OIDC_AUDIENCE),
+            embedding_url=os.getenv(env_keys.EMBEDDING_URL),
+            embedding_model=os.getenv(env_keys.EMBEDDING_MODEL),
+            rerank_url=os.getenv(env_keys.RERANK_URL),
+            rerank_model=os.getenv(env_keys.RERANK_MODEL),
+            video_backend=os.getenv(env_keys.VIDEO_BACKEND, "baseline"),
+            cua_backend=os.getenv(env_keys.CUA_BACKEND, "baseline"),
         )
 
     @property
@@ -102,6 +114,8 @@ class ConfigReloader:
         "environment", "audit_database_url", "data_dir", "kafka_bootstrap", "kafka_topic",
         "minio_endpoint", "minio_access_key", "minio_secret_key", "minio_secure",
         "qdrant_url", "graphiti_url", "otel_endpoint",
+        "embedding_url", "embedding_model", "rerank_url", "rerank_model",
+        "video_backend", "cua_backend",
     })
 
     def __init__(self, config: RuntimeConfig | None = None) -> None:

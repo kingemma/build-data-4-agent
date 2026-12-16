@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink, RouterView, useRouter } from 'vue-router'
-import { isAuthenticated, logout } from './auth'
+import { RouterView, useRouter } from 'vue-router'
+import { buildOidcLogoutUrl, isAuthenticated, logout } from './auth'
 
 const router = useRouter()
 const authenticated = computed(isAuthenticated)
 
 async function onLogout(): Promise<void> {
+  const oidcLogoutUrl = buildOidcLogoutUrl()
   logout()
+  if (oidcLogoutUrl) {
+    window.location.assign(oidcLogoutUrl)
+    return
+  }
   await router.push('/login')
 }
 </script>
@@ -22,6 +27,12 @@ async function onLogout(): Promise<void> {
         <el-menu-item index="/semantics">语义层编辑</el-menu-item>
         <el-menu-item index="/policies">权限策略</el-menu-item>
         <el-menu-item index="/assets">资产目录</el-menu-item>
+        <el-menu-item index="/volumes">Volume 管理</el-menu-item>
+        <el-menu-item index="/retrieval">混合检索</el-menu-item>
+        <el-menu-item index="/quality">数据质量</el-menu-item>
+        <el-menu-item index="/pipelines">数据管线</el-menu-item>
+        <el-menu-item index="/agents">智能体与安全</el-menu-item>
+        <el-menu-item index="/bi">BI 问数</el-menu-item>
         <el-menu-item index="/traces">审计与轨迹</el-menu-item>
       </el-menu>
     </el-aside>

@@ -1,13 +1,23 @@
+import { ref } from 'vue'
+
 const TOKEN_KEY = 'platform.accessToken'
+const ID_TOKEN_KEY = 'platform.idToken'
+const OIDC_LOGIN_KEY = 'platform.oidcLogin'
 const VERIFIER_KEY = 'platform.pkceVerifier'
 const STATE_KEY = 'platform.oauthState'
 
-const authority = import.meta.env.VITE_OIDC_AUTHORITY ?? ''
+const authRevision = ref(0)
+
+function markAuthChanged(): void {
+  authRevision.value += 1
+}
+
+const authority = (import.meta.env.VITE_OIDC_AUTHORITY ?? '').replace(/\/+$/, '')
 const clientId = import.meta.env.VITE_OIDC_CLIENT_ID ?? ''
 const audience = import.meta.env.VITE_OIDC_AUDIENCE ?? ''
-const scopes = import.meta.env.VITE_OIDC_SCOPE ?? 'openid profile email'
+const scopes = import.meta.env.VITE_OIDC_SCOPE || 'openid profile email'
 const redirectUri =
-  import.meta.env.VITE_OIDC_REDIRECT_URI ?? `${window.location.origin}/oidc/callback`
+  import.meta.env.VITE_OIDC_REDIRECT_URI || `${window.location.origin}/oidc/callback`
 
 export function isOidcConfigured(): boolean {
   return Boolean(authority && clientId)
@@ -39,6 +49,7 @@ export function getAccessToken(): string | null {
 }
 
 export function isAuthenticated(): boolean {
+  void authRevision.value
   return Boolean(getAccessToken())
 }
 
@@ -55,8 +66,11 @@ export async function loginWithPassword(username: string, password: string): Pro
   const payload = (await response.json()) as { access_token?: string }
   if (!payload.access_token) throw new Error('登录响应缺少 access_token')
   sessionStorage.setItem(TOKEN_KEY, payload.access_token)
+  sessionStorage.removeItem(ID_TOKEN_KEY)
+  sessionStorage.removeItem(OIDC_LOGIN_KEY)
   sessionStorage.removeItem(STATE_KEY)
   sessionStorage.removeItem(VERIFIER_KEY)
+  markAuthChanged()
 }
 
 export async function loginWithOidc(): Promise<void> {
@@ -76,13 +90,20 @@ export async function loginWithOidc(): Promise<void> {
     code_challenge_method: 'S256',
   })
   if (audience) params.set('audience', audience)
-  const authorizeUrl = import.meta.env.VITE_OIDC_AUTHORIZE_URL ?? `${authority}/authorize`
+  const authorizeUrl = import.meta.env.VITE_OIDC_AUTHORIZE_URL || `${authority}/authorize`
   window.location.assign(`${authorizeUrl}?${params.toString()}`)
 }
 
 export async function handleOidcCallback(): Promise<boolean> {
   requireConfig()
   const params = new URLSearchParams(window.location.search)
+  const oidcError = params.get('error')
+  if (oidcError) {
+    const description = params.get('error_description')
+    sessionStorage.removeItem(STATE_KEY)
+    sessionStorage.removeItem(VERIFIER_KEY)
+    throw new Error(`OIDC 授权失败: ${description || oidcError}`)
+  }
   const code = params.get('code')
   const state = params.get('state')
   const expectedState = sessionStorage.getItem(STATE_KEY)
@@ -98,24 +119,49 @@ export async function handleOidcCallback(): Promise<boolean> {
     redirect_uri: redirectUri,
     code_verifier: verifier,
   })
-  const tokenUrl = import.meta.env.VITE_OIDC_TOKEN_URL ?? `${authority}/oauth/token`
+  const tokenUrl = import.meta.env.VITE_OIDC_TOKEN_URL || `${authority}/oauth/token`
   const response = await fetch(tokenUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   })
   if (!response.ok) throw new Error(`OIDC token 交换失败: ${response.status}`)
-  const payload = (await response.json()) as { access_token?: string }
+  const payload = (await response.json()) as {
+    access_token?: string
+    id_token?: string
+  }
   if (!payload.access_token) throw new Error('OIDC 响应缺少 access_token')
 
   sessionStorage.setItem(TOKEN_KEY, payload.access_token)
+  if (payload.id_token) {
+    sessionStorage.setItem(ID_TOKEN_KEY, payload.id_token)
+  } else {
+    sessionStorage.removeItem(ID_TOKEN_KEY)
+  }
+  sessionStorage.setItem(OIDC_LOGIN_KEY, '1')
   sessionStorage.removeItem(STATE_KEY)
   sessionStorage.removeItem(VERIFIER_KEY)
+  markAuthChanged()
   return true
+}
+
+export function buildOidcLogoutUrl(): string | null {
+  if (!isOidcConfigured() || sessionStorage.getItem(OIDC_LOGIN_KEY) !== '1') {
+    return null
+  }
+  const params = new URLSearchParams()
+  const idToken = sessionStorage.getItem(ID_TOKEN_KEY)
+  if (idToken) params.set('id_token_hint', idToken)
+  params.set('post_logout_redirect_uri', `${window.location.origin}/login`)
+  params.set('state', randomValue(16))
+  return `${authority}/end_session?${params.toString()}`
 }
 
 export function logout(): void {
   sessionStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(ID_TOKEN_KEY)
+  sessionStorage.removeItem(OIDC_LOGIN_KEY)
   sessionStorage.removeItem(STATE_KEY)
   sessionStorage.removeItem(VERIFIER_KEY)
+  markAuthChanged()
 }
